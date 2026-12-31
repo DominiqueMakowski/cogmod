@@ -173,7 +173,11 @@ language and post-processing. [HSSM](https://github.com/lnccbrown/HSSM)
 (Python) adds likelihood approximation networks for models without a
 closed-form likelihood. [`rtdists`](https://cran.r-project.org/package=rtdists)
 provides densities and random generation for the DDM and LBA, without
-fitting.
+fitting. [dRiftDM](https://cran.r-project.org/package=dRiftDM) covers what
+`cogmod` does not: diffusion models whose drift rate changes *during* a
+trial, such as the Diffusion Model for Conflict tasks and the shrinking
+spotlight model. It solves them numerically, for discrete conditions, and
+fits them mostly by maximum likelihood, one participant at a time.
 
 ## Choosing
 

@@ -128,7 +128,7 @@
 #' | `boundary` | [cogmod_ddm()] | `normal(1, 1)` | `lognormal(0.27, 0.5)` | `normal(0, 0.5)` |
 #' | `bias` | [cogmod_ddm()] | `logistic(0, 1)` | `brms`'s `beta(1, 1)` | `normal(0, 0.5)` |
 #' | `sigmadrift` | [cogmod_ddm()] | `normal(0, 1)` | `lognormal(-1, 0.75)` | `normal(0, 0.5)` |
-#' | `sigmabias` | [cogmod_ddm()] | `normal(-2, 1)` | `beta(1, 5)` | `normal(0, 0.5)` |
+#' | `sigmabias` | [cogmod_ddm()] | `normal(-1.5, 1.5)` | `beta(1, 3)` | `normal(0, 0.5)` |
 #' | `mu` | [cogmod_exgaussian()], [cogmod_geg()] | `normal(0.4, 0.25)` | - | `brms`'s |
 #' | `sigma` | [cogmod_exgaussian()], [cogmod_geg()] | `normal(-2.3, 0.7)` | `lognormal(-2.3, 0.7)` | `normal(0, 0.5)` |
 #' | `shape` | [cogmod_geg()] | `normal(0, 0.5)` | `lognormal(0, 0.5)` | `normal(0, 0.5)` |

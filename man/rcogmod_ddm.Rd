@@ -243,9 +243,12 @@ Writing \code{sigmadrift = 0} \strong{fixes} the parameter; leaving it out of \c
 altogether \emph{estimates} it, which is not the same thing. All three are hard to
 recover even from a lot of data, and each has a flat direction at its own
 floor - the link only reaches zero at minus infinity, and the likelihood stops
-changing well before then - so \code{\link[=cogmod_priors]{cogmod_priors()}} gives all three deliberately
-tight priors. Fixing the ones a design cannot identify is usually better than
-estimating them behind a prior.
+changing well before then - so \code{\link[=cogmod_priors]{cogmod_priors()}} gives all three a prior.
+Those of \code{sigmadrift} and \code{sigmandt} are deliberately tight. That of
+\code{sigmabias} is wide: \code{normal(-1.5, 1.5)} on its logit, a median of 0.18 with
+95\% between 0.01 and 0.81. A tighter one pulled a large \code{sigmabias} down in
+simulated data sets of 1,000 trials, and \code{ndt} with it. Fixing the ones a
+design cannot identify is usually better than estimating them behind a prior.
 
 \code{boundary} and \code{bias} have no such direction, but \code{brms} would leave them
 flat, so \code{\link[=cogmod_priors]{cogmod_priors()}} fills those too: \code{normal(1, 1)} on the \code{boundary}
@@ -254,21 +257,33 @@ between 0.32 and 3.0 - and \code{normal(0, 0.5)} on the slopes of both. The
 \code{bias} intercept keeps \code{brms}'s \code{logistic(0, 1)}, uniform on the probability
 scale.
 
-There is a cost argument too, and it is a cliff rather than a slope. The
-density has a closed form in \code{sigmadrift}, so estimating it costs about 1.2
-to 1.6 times the classic model per gradient evaluation, depending on the data
-(it was 3.5 before 0.3.6). \code{sigmabias} and \code{sigmandt} have no closed form:
-Stan integrates them out numerically, once for the density and once more for
-each partial derivative, at every observation and every leapfrog step.
-Measured against the \code{sigmadrift}-only model on 300 trials, estimating \emph{one}
-of them costs about 60 to 70 times as much per gradient and estimating \emph{both}
-about 250 times. The multiples move with the data and the parameter values,
-since the integration adapts to them. Nothing in between exists: the fast
-path is a test for exactly zero, so a tight prior does not buy it back - a
-\code{sigmandt} estimated at 1e-5 costs the same as one at 0.05 s. Only
-\code{sigmandt = 0} in \code{bf()} does. On a few thousand trials this is the
-difference between minutes and hours; on a few hundred thousand, between a
-day and weeks.
+There is a cost argument too. The density has a closed form in \code{sigmadrift},
+so estimating it costs about 1.2 to 1.6 times the classic model per gradient
+evaluation, depending on the data. \code{sigmabias} and \code{sigmandt} have none, so
+Stan averages the density over a set of points at every trial. Against the
+\code{sigmadrift}-only model, estimating \code{sigmandt} costs about 5 to 7 times as
+much per gradient, \code{sigmabias} about 3 to 4 times, and both together about 15
+to 25 times (up to 0.3.6 it was 70, 60 and 250). A trial gets more points the
+wider the ranges are, so these multiples grow with \code{sigmabias} and
+\code{sigmandt}, but never fall to one: skipping the average takes a range of
+exactly zero, which a tight prior never gives. A \code{sigmandt} estimated at 1e-5
+costs the same as one at 0.05 s, and only writing \code{sigmandt = 0} in \code{bf()}
+avoids it.
+
+To find out which of the two a data set supports, compare the model with
+\code{sigmadrift} alone, both models that add one range, and the full model. The
+full model is needed because the comparison of the other two can mislead:
+when both ranges are real, adding \code{sigmabias} alone may improve nothing, and
+its contribution shows only once \code{sigmandt} is estimated too. Even then the
+design decides whether it can be estimated. With \code{bias} free and one drift
+and boundary for all trials, 1,000 simulated trials hardly told a \code{sigmabias}
+of 0 from one of 0.9, while \code{ndt} moved by 50 ms and \code{bias} by 0.08 between
+the two: the prior decides there. The data say about ten times more when
+\code{bias} is fixed at 0.5 (where responses are coded as correct or error and
+stimuli are balanced), when they are coded by stimulus, so that the drift
+changes sign, or when the boundary varies, as between speed and accuracy
+instructions. A \code{sigmabias} of 0.3 stayed nearly invisible in all of these;
+leaving it out moved \code{ndt} by under 10 ms.
 }
 
 \section{The outlier component}{
@@ -321,18 +336,25 @@ per-trial parameters, and evaluated by combining a closed-form drift
 correction with Gauss-Legendre quadrature over the starting point and
 non-decision time, also in log space.
 
-In Stan, whenever \code{sigmabias} and \code{sigmandt} are both zero, the decision
-component is the same series written in the Stan language, with \code{sigmadrift}
-in closed form. The two sides agree to about \code{1e-11}, so the density a model
-is fitted with is the one \code{log_lik()} and \code{loo()} score it by, on every
-version of Stan and every backend. Stan's own \code{wiener_lpdf()} is used only for
-the 7-parameter form, called with its own non-decision time set to zero
-because the shift is applied by the mixture around it. Its 5-parameter form,
-which the package used before 0.3.6, controls its error in absolute terms, so
-it was off by up to a log unit per trial in the tails, and it computes the
-density and each derivative as separate series, which made a model with
-\code{sigmadrift} about 3.4 times as costly per gradient as it is now
-(\verb{benchmarks/wiener_stan/} in the source repository).
+In Stan, the decision component is the same series written in the Stan
+language, with \code{sigmadrift} in closed form. The two sides agree to about
+\code{1e-11} whenever \code{sigmabias} and \code{sigmandt} are both zero, so the density a
+model is fitted with is the one \code{log_lik()} and \code{loo()} score it by, on every
+version of Stan and every backend. When one or both are estimated, Stan
+averages that density over the same Uniform distributions with fewer
+quadrature nodes than the R side, and only as many as the trial needs: 7 or
+13 over the non-decision time, 5 or 11 over the starting point, and 5 by 7,
+7 by 9 or 11 by 15 over both. The two sides then agree to \code{1e-5} on the log
+density of a trial wherever it is above -12, the start point is at least 5\%
+of the separation away from both boundaries and \code{sigmandt} is under half a
+second. Beyond that the difference reached \code{8e-4}. The gradient is exact for
+the averaged density, because it comes from differentiating the rule itself.
+
+Stan's own \code{wiener_lpdf()} is not used. Before 0.3.6 it served every form
+with \code{sigmadrift}, and in 0.3.6 the forms with \code{sigmabias} or \code{sigmandt}; it
+was slower and less accurate, by the amounts in \verb{benchmarks/wiener_stan/}
+and \verb{benchmarks/ddm_sigmandt/} in the source repository, and the choice of
+nodes is measured in \verb{benchmarks/ddm7/}.
 }
 
 \section{Fitting}{

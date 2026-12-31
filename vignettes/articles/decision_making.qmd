@@ -94,8 +94,8 @@ condition), which can be problematic for accurate estimations.
 
 ## Models
 
-All five models below use `dec(Error)` to indicate the two-choice
-outcome (`0` = Correct, `1` = Error), and all five share the parameterization
+All six models below use `dec(Error)` to indicate the two-choice
+outcome (`0` = Correct, `1` = Error), and all six share the parameterization
 used by the RT-only families (see `vignette("outliers")`): `ndt` is estimated
 directly, in seconds, and a `poutlier` parameter mixes in an outlier process so
 that `ndt` is not capped at the fastest observed response. The outlier
@@ -124,7 +124,7 @@ puts the start point closer to the error boundary, making errors *faster*
 than correct responses (`bias < 0.5` makes them slower; at exactly `0.5`
 the two conditional RT distributions are identical).
 
-Note that we use the "simple" 4-parameter DDM here, which does not include between-trial variability in drift rate, starting point, or non-decision time, hence the `sigmadrift`, `sigmabias`, and `sigmandt` parameters are fixed to `0`. Estimating these parameters is possible, but considerably more expensive and often unnecessary for many applications. Note that `sigmandt` is the between-trial *range* of the non-decision time in seconds (`st0`), with `ndt` its lower bound.
+Note that we use the "simple" 4-parameter DDM here, which does not include between-trial variability in drift rate, starting point, or non-decision time, hence the `sigmadrift`, `sigmabias`, and `sigmandt` parameters are fixed to `0`. Estimating these parameters is possible, but more expensive and often unnecessary for many applications; the next two sections free the first and the last. Note that `sigmandt` is the between-trial *range* of the non-decision time in seconds (`st0`), with `ndt` its lower bound.
 
 ```{r}
 #| eval: false
@@ -170,14 +170,14 @@ does the opposite, producing *faster* errors, and variability in the
 **non-decision time** (`sigmandt`, $s_{t0}$) mostly affects the leading edge
 of the distribution. Which one to free is therefore an empirical question with
 a visible answer, and here the errors are slightly *slower* than the correct
-responses - so `sigmadrift` is the parameter to free.
+responses - so `sigmadrift` is the parameter to free first.
 
-We keep `sigmabias` and `sigmandt` fixed at `0`, for two reasons. Statistically
-they are weakly identified with only few error trials, and computationally
-the exact zero matters: `cogmod`'s Stan code falls back to the dedicated
-(and much cheaper) drift-variability-only density when both are exactly `0`,
-and to adaptive numerical quadrature otherwise. A prior *concentrated near*
-zero would pay the full cost of the 7-parameter form without buying anything.
+We keep `sigmabias` and `sigmandt` fixed at exactly `0` in this model, and the
+exact zero matters: `cogmod`'s Stan code uses the drift-variability-only
+density when both are exactly `0`, and otherwise averages that density over a
+set of quadrature nodes, which costs several times more per trial (see
+`?cogmod_ddm`). A prior *concentrated near* zero would pay that cost without
+buying anything.
 
 ```{r}
 #| eval: false
@@ -211,6 +211,56 @@ m_ddm5 <- brms::add_criterion(m_ddm5, "loo")  # Add model performance criterion
 #| echo: false
 
 saveRDS(m_ddm5, file = "../models/m_ddm5.rds")
+```
+
+
+### DDM with Non-Decision Time Variability (DDM-6)
+
+The fastest responses are what `sigmandt` explains. Without it, every trial shares
+the same non-decision time, so the model has a single, sharp point after which
+responses can start, and a leading edge that rises more gradually than that has
+to be absorbed by the other parameters. With it, the non-decision time of each
+trial is drawn uniformly between `ndt` and `ndt + sigmandt`.
+
+It is informed by all the trials rather than mostly by the few errors, and here it
+is well determined: about 0.13 s, with a 95% interval of roughly 0.11 to 0.15. The
+other parameters move when it is freed. `ndt` in particular becomes the *lower
+bound* of the non-decision time, whose mean is then `ndt + sigmandt / 2`, so it
+should not be compared directly with the `ndt` of the two models above.
+
+`sigmabias` stays fixed at `0`. That one is weakly identified in data like these,
+and can mostly return its prior (see `?cogmod_ddm`).
+
+```{r}
+#| eval: false
+#| code-fold: false
+
+f <- bf(
+  RT | dec(Error) ~ Condition,
+  boundary ~ Condition,
+  bias ~ 1,
+  ndt ~ 1,
+  sigmadrift ~ 1,
+  sigmabias = 0,
+  sigmandt ~ 1,
+  family = cogmod_ddm()
+)
+
+m_ddm6 <- brm(f,
+  data = df,
+  prior = cogmod_priors(f, df),
+  init = cogmod_inits(f, df),
+  stanvars = cogmod_stanvars(f),
+  chains = 4, iter = 500, backend = "cmdstanr"
+)
+
+m_ddm6 <- brms::add_criterion(m_ddm6, "loo")  # Add model performance criterion
+```
+```{r}
+#| eval: false
+#| echo: false
+
+saveRDS(m_ddm6, file = "../models/m_ddm6.rds")
 ```
 
 
@@ -454,6 +504,7 @@ path <- "https://raw.github.com/DominiqueMakowski/cogmod/main/vignettes/models/"
 
 m_ddm <- readRDS(url(paste0(path, "m_ddm.rds")))
 m_ddm5 <- readRDS(url(paste0(path, "m_ddm5.rds")))
+m_ddm6 <- readRDS(url(paste0(path, "m_ddm6.rds")))
 m_lba <- readRDS(url(paste0(path, "m_lba2.rds")))
 m_lnr <- readRDS(url(paste0(path, "m_lnr.rds")))
 m_rdm <- readRDS(url(paste0(path, "m_rdm.rds")))
@@ -462,25 +513,36 @@ m_rdm <- readRDS(url(paste0(path, "m_rdm.rds")))
 ```{r}
 #| code-fold: false
 
-loo::loo_compare(m_ddm, m_ddm5, m_lba, m_lnr, m_rdm) |>
+loo::loo_compare(m_ddm, m_ddm5, m_ddm6, m_lba, m_lnr, m_rdm) |>
   parameters(include_ENP = TRUE)
 ```
+
+Freeing `sigmandt` moves the DDM from well below the LNR to the level of the LBA.
+This is not a like-for-like comparison of the two kinds of process, though: none
+of the three races has a parameter for variability in the non-decision time, and
+they might gain from one too.
 
 
 ### Sampling Duration
 
 Choice+RT models are considerably more expensive to sample than RT-only
-models: the DDM relies on Stan's `wiener_lpdf`, which is comparatively slow,
-while the LBA, LNR and RDM likelihoods involve evaluating both a "winner"
+models: the DDM's density is an infinite series, of which several terms are
+summed for every observation, while the LBA, LNR and RDM likelihoods involve evaluating both a "winner"
 density and a "loser" survival function for every observation. Among the
 three races, the LNR is by far the cheapest, since its density and survival
 are just LogNormal ones, while the RDM and the LBA are much slower.
-Freeing `sigmadrift` is not free either: DDM-5 costs is significantly slower than the
-simple DDM, though it remains cheaper than either of the two slow races.
+Among the three DDMs, freeing `sigmadrift` adds little to each evaluation of the
+density, since it has a closed form. Freeing `sigmandt` multiplies its cost by about
+5 to 7, since the density is then averaged over the non-decision times each trial
+could have had.
+
+Note that the DDM and DDM-5 shown here were fitted before version 0.3.6, which made
+the DDM-5's density about three times faster. The plot therefore understates how
+much the DDM-6 adds.
 
 ```{r}
 models <- list(
-  DDM = m_ddm, `DDM-5` = m_ddm5, LNR = m_lnr, LBA = m_lba, RDM = m_rdm
+  DDM = m_ddm, `DDM-5` = m_ddm5, `DDM-6` = m_ddm6, LNR = m_lnr, LBA = m_lba, RDM = m_rdm
 )
 model_levels <- names(models)
 
@@ -526,7 +588,7 @@ returns them in a `Component` column (`"rt"` and `"response"`), which we pivot
 back into two columns.
 
 Correct responses are drawn upwards and errors downwards, with the observed
-data as histograms and the five models as overlaid density lines (faint: one
+data as histograms and the six models as overlaid density lines (faint: one
 per posterior draw; bold: pooled over draws). Rather than normalizing each
 half separately, both are scaled by the **proportion** of that response, so
 that the area under each curve equals its predicted frequency - which is why
@@ -548,6 +610,10 @@ pred <- rbind(
                       keep_iterations = TRUE, ci = NULL) |>
     reshape_iterations() |>
     data_modify(Model = "DDM-5"),
+  estimate_prediction(m_ddm6, data = df, iterations = 50, 
+                      keep_iterations = TRUE, ci = NULL) |>
+    reshape_iterations() |>
+    data_modify(Model = "DDM-6"),
   estimate_prediction(m_lnr, data = df, iterations = 50, 
                       keep_iterations = TRUE, ci = NULL) |>
     reshape_iterations() |>
@@ -563,7 +629,7 @@ pred <- rbind(
 ) |>
   datawizard::data_select(select = c("Row", "Component", "Condition", "iter_value", "iter_group", "iter_index", "Model")) |>
   datawizard::data_to_wide(id_cols = c("Row", "iter_group", "Model", "Condition"), values_from = "iter_value", names_from = "Component") |> 
-  data_modify(Model = factor(Model, levels = c("DDM", "DDM-5", "LNR", "LBA", "RDM")))
+  data_modify(Model = factor(Model, levels = c("DDM", "DDM-5", "DDM-6", "LNR", "LBA", "RDM")))
 
 # The LBA occasionally predicts enormous RTs (a near-zero drift rate takes a
 # very long time to reach the threshold). `stat_density()` spreads its
@@ -620,13 +686,17 @@ p
 
 ![](../man/figures/decision_making1.png)
 
-The mismatch discussed above is visible in the lower half: the **DDM**
-(purple) places its error density well to the left of the observed errors,
-while the three races put theirs on top of them. **DDM-5** (blue) sits
-between the two - it recovers the average error timing but spreads the
-errors too widely. In the upper half all five are close, which is the point
-worth taking away: a model's problem can be invisible if one only looks at
-the RTs of correct responses.
+The models differ in the lower half. The **DDM** (purple) and the **DDM-5** (dark
+blue) make their errors too early: the median error takes 0.54 s in the data, and
+0.49 s in both. Freeing `sigmadrift` does slow the errors down on average, but by
+stretching their tail rather than by moving their peak. With `sigmandt` free as
+well, the **DDM-6** (green) puts them on top of the observed ones (0.53 s), as the
+LNR does (0.54 s), while the LBA and the RDM make them slightly late (0.57 s and
+0.58 s). What looked like a limit of the DDM was here largely the assumption that
+the non-decision time is the same on every trial.
+
+In the upper half all six are close, which is the point worth taking away: a
+model's problem can be invisible if one only looks at the RTs of correct responses.
 
 ```{r}
 #| echo: false

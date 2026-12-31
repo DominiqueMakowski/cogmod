@@ -67,9 +67,12 @@
 #' altogether *estimates* it, which is not the same thing. All three are hard to
 #' recover even from a lot of data, and each has a flat direction at its own
 #' floor - the link only reaches zero at minus infinity, and the likelihood stops
-#' changing well before then - so [cogmod_priors()] gives all three deliberately
-#' tight priors. Fixing the ones a design cannot identify is usually better than
-#' estimating them behind a prior.
+#' changing well before then - so [cogmod_priors()] gives all three a prior.
+#' Those of `sigmadrift` and `sigmandt` are deliberately tight. That of
+#' `sigmabias` is wide: `normal(-1.5, 1.5)` on its logit, a median of 0.18 with
+#' 95% between 0.01 and 0.81. A tighter one pulled a large `sigmabias` down in
+#' simulated data sets of 1,000 trials, and `ndt` with it. Fixing the ones a
+#' design cannot identify is usually better than estimating them behind a prior.
 #'
 #' `boundary` and `bias` have no such direction, but `brms` would leave them
 #' flat, so [cogmod_priors()] fills those too: `normal(1, 1)` on the `boundary`
@@ -78,21 +81,33 @@
 #' `bias` intercept keeps `brms`'s `logistic(0, 1)`, uniform on the probability
 #' scale.
 #'
-#' There is a cost argument too, and it is a cliff rather than a slope. The
-#' density has a closed form in `sigmadrift`, so estimating it costs about 1.2
-#' to 1.6 times the classic model per gradient evaluation, depending on the data
-#' (it was 3.5 before 0.3.6). `sigmabias` and `sigmandt` have no closed form:
-#' Stan integrates them out numerically, once for the density and once more for
-#' each partial derivative, at every observation and every leapfrog step.
-#' Measured against the `sigmadrift`-only model on 300 trials, estimating *one*
-#' of them costs about 60 to 70 times as much per gradient and estimating *both*
-#' about 250 times. The multiples move with the data and the parameter values,
-#' since the integration adapts to them. Nothing in between exists: the fast
-#' path is a test for exactly zero, so a tight prior does not buy it back - a
-#' `sigmandt` estimated at 1e-5 costs the same as one at 0.05 s. Only
-#' `sigmandt = 0` in `bf()` does. On a few thousand trials this is the
-#' difference between minutes and hours; on a few hundred thousand, between a
-#' day and weeks.
+#' There is a cost argument too. The density has a closed form in `sigmadrift`,
+#' so estimating it costs about 1.2 to 1.6 times the classic model per gradient
+#' evaluation, depending on the data. `sigmabias` and `sigmandt` have none, so
+#' Stan averages the density over a set of points at every trial. Against the
+#' `sigmadrift`-only model, estimating `sigmandt` costs about 5 to 7 times as
+#' much per gradient, `sigmabias` about 3 to 4 times, and both together about 15
+#' to 25 times (up to 0.3.6 it was 70, 60 and 250). A trial gets more points the
+#' wider the ranges are, so these multiples grow with `sigmabias` and
+#' `sigmandt`, but never fall to one: skipping the average takes a range of
+#' exactly zero, which a tight prior never gives. A `sigmandt` estimated at 1e-5
+#' costs the same as one at 0.05 s, and only writing `sigmandt = 0` in `bf()`
+#' avoids it.
+#'
+#' To find out which of the two a data set supports, compare the model with
+#' `sigmadrift` alone, both models that add one range, and the full model. The
+#' full model is needed because the comparison of the other two can mislead:
+#' when both ranges are real, adding `sigmabias` alone may improve nothing, and
+#' its contribution shows only once `sigmandt` is estimated too. Even then the
+#' design decides whether it can be estimated. With `bias` free and one drift
+#' and boundary for all trials, 1,000 simulated trials hardly told a `sigmabias`
+#' of 0 from one of 0.9, while `ndt` moved by 50 ms and `bias` by 0.08 between
+#' the two: the prior decides there. The data say about ten times more when
+#' `bias` is fixed at 0.5 (where responses are coded as correct or error and
+#' stimuli are balanced), when they are coded by stimulus, so that the drift
+#' changes sign, or when the boundary varies, as between speed and accuracy
+#' instructions. A `sigmabias` of 0.3 stayed nearly invisible in all of these;
+#' leaving it out moved `ndt` by under 10 ms.
 #'
 #' # The outlier component
 #'
@@ -145,18 +160,25 @@
 #' correction with Gauss-Legendre quadrature over the starting point and
 #' non-decision time, also in log space.
 #'
-#' In Stan, whenever `sigmabias` and `sigmandt` are both zero, the decision
-#' component is the same series written in the Stan language, with `sigmadrift`
-#' in closed form. The two sides agree to about `1e-11`, so the density a model
-#' is fitted with is the one `log_lik()` and `loo()` score it by, on every
-#' version of Stan and every backend. Stan's own `wiener_lpdf()` is used only for
-#' the 7-parameter form, called with its own non-decision time set to zero
-#' because the shift is applied by the mixture around it. Its 5-parameter form,
-#' which the package used before 0.3.6, controls its error in absolute terms, so
-#' it was off by up to a log unit per trial in the tails, and it computes the
-#' density and each derivative as separate series, which made a model with
-#' `sigmadrift` about 3.4 times as costly per gradient as it is now
-#' (`benchmarks/wiener_stan/` in the source repository).
+#' In Stan, the decision component is the same series written in the Stan
+#' language, with `sigmadrift` in closed form. The two sides agree to about
+#' `1e-11` whenever `sigmabias` and `sigmandt` are both zero, so the density a
+#' model is fitted with is the one `log_lik()` and `loo()` score it by, on every
+#' version of Stan and every backend. When one or both are estimated, Stan
+#' averages that density over the same Uniform distributions with fewer
+#' quadrature nodes than the R side, and only as many as the trial needs: 7 or
+#' 13 over the non-decision time, 5 or 11 over the starting point, and 5 by 7,
+#' 7 by 9 or 11 by 15 over both. The two sides then agree to `1e-5` on the log
+#' density of a trial wherever it is above -12, the start point is at least 5%
+#' of the separation away from both boundaries and `sigmandt` is under half a
+#' second. Beyond that the difference reached `8e-4`. The gradient is exact for
+#' the averaged density, because it comes from differentiating the rule itself.
+#'
+#' Stan's own `wiener_lpdf()` is not used. Before 0.3.6 it served every form
+#' with `sigmadrift`, and in 0.3.6 the forms with `sigmabias` or `sigmandt`; it
+#' was slower and less accurate, by the amounts in `benchmarks/wiener_stan/`
+#' and `benchmarks/ddm_sigmandt/` in the source repository, and the choice of
+#' nodes is measured in `benchmarks/ddm7/`.
 #'
 #' # Fitting
 #'
@@ -493,9 +515,9 @@ cogmod_ddm <- function(
 # overhead, not arithmetic, so the next step would be C - and it works in log space
 # throughout, so a response in the far tail comes back as a large negative
 # number rather than as `log(0)`, which matters to `p_outlier()` and to LOO on
-# exactly the trials they are most interested in. The Stan side is untouched:
-# it calls Stan's own `wiener_lpdf()` (see .DDM_STAN_PRELUDE), and the two are
-# checked against each other in test-model_ddm.R.
+# exactly the trials they are most interested in. The Stan side is the same
+# series (.WFPT_STAN), and the two are checked against each other in
+# test-model_ddm.R.
 
 # Absolute accuracy demanded of the rescaled density f0 below. The series
 # lengths grow only as sqrt(log(1 / eps)), so asking for a lot is cheap: at
@@ -658,15 +680,15 @@ cogmod_ddm <- function(
 #' @keywords internal
 .WFPT_STAN <- sprintf("
 // The decision density whenever the start-point and non-decision-time ranges
-// are both zero: .ddm_lfpt0() and .ddm_lfpt() of the R side, in Stan. Stan's
-// own wiener_lpdf() serves the 7-parameter form only. Against Stan's, this is
-// one series for the value and every partial (its 5-parameter form runs four),
-// accurate in both tails where that form is off by up to a log unit, the
-// number log_lik() computes in R, and the same on every Stan version and on
-// stanli. To go back to Stan's - once a release carries stan-dev/math#3481 and
-// #3442 - rerun benchmarks/wiener_stan/grid.R and program_ab.R on it: if
-// Stan's is as accurate and no slower on both engines, the call in
-// cogmod_ddm_decision_lpdf() is the only thing to change.
+// are both zero: .ddm_lfpt0() and .ddm_lfpt() of the R side, in Stan. Against
+// Stan's own wiener_lpdf(), this is one series for the value and every partial
+// (its 5-parameter form runs four), accurate in both tails where that form is
+// off by up to a log unit, the number log_lik() computes in R, and the same on
+// every Stan version and on stanli. To go back to Stan's - once a release
+// carries stan-dev/math#3481 and #3442 - rerun benchmarks/wiener_stan/grid.R
+// and program_ab.R on it: if Stan's is as accurate and no slower on both
+// engines, the last call in cogmod_ddm_decision_lpdf() is the only thing to
+// change.
 //
 // Log first-passage density of the driftless, unit-boundary diffusion at its
 // lower boundary, started at wl, at rescaled time u (Navarro & Fuss 2009, at
@@ -830,8 +852,8 @@ real cogmod_wfpt_lpdf(real t, real a, real w, real v, real sv) {
 # was right there - for no measurable difference in cost: on 4000 draws of a
 # typical observation the two land within a tenth of each other either way
 # between runs, the series evaluation being where the time goes. The Stan
-# likelihood in [cogmod_ddm_stanvars()] agrees to 1e-5 (test-model_ddm.R);
-# the worst cells sit at 2e-6, which is Stan's own stopping tolerance.
+# likelihood averages over fewer nodes (`.DDM_RANGE_NODES`) and agrees to 1e-5
+# (test-model_ddm.R); this finer rule is the reference it is held to.
 #
 # `nodes` is the least number of quadrature nodes per integrated dimension.
 #' @keywords internal
@@ -892,8 +914,13 @@ real cogmod_wfpt_lpdf(real t, real a, real w, real v, real sv) {
     # The log range: from where the density is dead (see above), or from
     # `t - st0` if that is later, up to `t`.
     cc <- a^2 * w_a^2 / 2
-    lo <- log(pmax(u_lo, cc / (pmax(1.5, cc / t) + .DDM_ST0_DEAD)))
-    half <- pmax(log_t - lo, 0) / 2
+    dead <- cc / (pmax(1.5, cc / t) + .DDM_ST0_DEAD)
+    # Half its length. Where it starts at `t - st0` this is not taken as a
+    # difference of logs, which cancels for a small st0 and is 0 - a density
+    # of zero - once `t - st0` rounds to `t`. The Stan side does the same
+    # (cogmod_ddm_st0_half()).
+    half <- ifelse(u_lo > dead, -log1p(-pmin(st0 / t, 1)) / 2,
+                   pmax(log_t - log(dead), 0) / 2)
     # The Jacobian of the nodes onto that range, the `1 / st0` of the uniform
     # density, and the `du = u ds` of the substitution, which is `s_b` itself
     # and is added below. Where st0 is zero the range has collapsed onto `t`,
@@ -936,6 +963,292 @@ real cogmod_wfpt_lpdf(real t, real a, real w, real v, real sv) {
 .DDM_ST0_NODES_PER_LOG <- 3
 #' @keywords internal
 .DDM_ST0_NODES_MAX <- 100L
+
+
+# The density averaged over the start-point range `sw` and the non-decision-time
+# range `st0`, in Stan: what `.ddm_ldens_var()` does in R, with fewer nodes, and
+# as many as the trial needs. The comments in the Stan code say how;
+# benchmarks/ddm7/README.md has the accuracy and cost behind each number here,
+# benchmarks/ddm_sigmandt/README.md where the time nodes go.
+#
+# Nodes: over time with only `st0` open, over the start point with only `sw`
+# open, and start points x times with both, from the cheapest rule to the
+# largest. With `.DDM_RANGE_DEAD`, the counterpart of `.DDM_ST0_DEAD`, they hold
+# 1e-5 on the log density wherever that is above -12, short of the corners in
+# benchmarks/ddm7/README.md (a start point within 5% of a boundary, an st0 above
+# half a second), where the largest rule is 8e-4 out at worst.
+# Fewer time nodes want a smaller cutoff, so the two move together.
+#' @keywords internal
+.DDM_RANGE_NODES <- list(
+  st0 = c(7L, 13L),
+  sw = c(5L, 11L),
+  both = list(c(5L, 7L), c(7L, 9L), c(11L, 15L))
+)
+# When a cheaper rule will do. `h` is half the length of the log-time range the
+# time nodes cover, `x` how far the log density moves over half the start-point
+# range. A rule is taken when both are below its limits.
+#' @keywords internal
+.DDM_RANGE_H <- c(0.7, 1.2)
+#' @keywords internal
+.DDM_RANGE_X <- c(1, 4)
+#' @keywords internal
+.DDM_RANGE_DEAD <- 16
+# Rescaled time at which these averages change series. Later than
+# `.DDM_FPT_SWITCH`, because an average does not need 1e-12 from the series: at
+# 0.25, three small-time and three large-time terms are within 7e-7 for start
+# points between 0.05 and 0.95.
+#' @keywords internal
+.DDM_RANGE_SWITCH <- 0.25
+
+# Numbers as Stan literals
+#' @keywords internal
+.ddm_range_lit <- function(v) formatC(v, format = "g", digits = 15, width = 1)
+
+# Gauss-Legendre nodes and weights as Stan literals. `eigen()` leaves noise in
+# the last digits that differs between machines (the middle node is 1e-17, not
+# 0), so the rule is made symmetric and printed to 15 digits.
+#' @keywords internal
+.ddm_range_quad <- function(n) {
+  q <- .gauss_legendre(n)
+  x <- (q$nodes - rev(q$nodes)) / 2
+  w <- (q$weights + rev(q$weights)) / 2
+  lit <- .ddm_range_lit
+  row <- function(v) sprintf("[%s]'", paste(lit(v), collapse = ", "))
+  list(n = as.integer(n), x = row(x), x1 = lit(x - 1), x1_row = row(x - 1),
+       w = row(w), lw = lit(log(w)))
+}
+
+# Fills the `@name@` slots of a Stan template: sprintf() with names, and
+# without its limit of 8192 characters.
+#' @keywords internal
+.ddm_range_fill <- function(template, ...) {
+  slots <- list(...)
+  for (k in names(slots)) {
+    template <- gsub(paste0("@", k, "@"), slots[[k]], template, fixed = TRUE)
+  }
+  template
+}
+
+# Stan functions for one rule each. There is one per rule, with its sizes and
+# nodes as literals, because stanli maps a trial loop only when every vector's
+# length is known at compile time - and past a certain size it refuses the loop,
+# which then costs 2 to 40 times more per gradient. The largest program, with
+# both ranges open, is just under that size; `engines.R` in
+# benchmarks/ddm7/ says whether it still is after an edit here.
+
+# st0 alone, `m` time nodes
+#' @keywords internal
+.ddm_st0_rule_stan <- function(m) {
+  q <- .ddm_range_quad(m)
+  us <- .DDM_RANGE_SWITCH
+  E <- exp(-pi^2 * us / 2)
+  .ddm_range_fill("
+real cogmod_ddm_st0_rule@m@(real t, real a, real w, real v, real sv, real st0,
+                            real h) {
+  real a2 = square(a);
+  real wl = 1 - w;
+  real z = a * wl;
+  real th = pi() * (wl > 0.5 ? w : wl);
+  real s1 = sin(th);
+  real s2 = (wl > 0.5 ? -4 : 4) * s1 * cos(th);  // 2 sin(2 pi wl)
+  real s3 = 3 * s1 * (3 - 4 * square(s1));       // 3 sin(3 pi wl)
+  vector[@m@] e = exp(h * @x1@);
+  vector[@m@] u = (t / a2) * e;
+  vector[@m@] r = 2 / fmin(u, @us@);
+  vector[@m@] l = (0.5 * square(pi())) * fmax(u, @us@);
+  vector[@m@] E = exp(-l);
+  vector[@m@] E3 = E .* E .* E;
+  vector[@m@] d = 1 + (square(sv) * t) * e;
+  vector[@m@] S = (wl + (wl - 2) * exp(-w * r) + (wl + 2) * exp(-(1 + wl) * r))
+    .* (s1 + E3 .* (s2 + s3 * (E3 .* E .* E))) .* e .* r .* sqrt(r ./ d);
+  if (!(min(S) > 0)) return negative_infinity();
+  return log_sum_exp(
+           log(@q@ .* S)
+           + (square(sv * z) + 2 * v * z - (square(v) * t) * e) ./ (2 * d)
+           - (0.25 * square(wl)) * r - l)
+         + log(h * t / st0) - 2 * log(a)
+         - log(s1 + @E3@ * s2 + @E8@ * s3) + @const@;
+}
+", m = m, x1 = q$x1_row, q = q$w, us = .ddm_range_lit(us),
+  E3 = .ddm_range_lit(E^3), E8 = .ddm_range_lit(E^8),
+  # at the switch: (r / 2)^1.5 for u^-1.5, and exp(pi^2 us / 2) from the
+  # large-time series there, whose pi has cancelled
+  const = .ddm_range_lit(pi^2 * us / 2 - 0.5 * log(2 * pi) - 1.5 * log(2)))
+}
+
+# The average over `k` start points at one decision time
+#' @keywords internal
+.ddm_sw_avg_stan <- function(k) {
+  .ddm_range_fill("
+real cogmod_ddm_sw_avg@k@(real t, real a2, vector wl, vector z, vector z2,
+                          real v, real s22, vector s1, vector s2, vector s3) {
+  real u = t / a2;
+  real d = 1 + s22 * t;
+  real k2 = s22 / (2 * d);
+  real lc = -square(v) * t / (2 * d) - 0.5 * log(d);
+  vector[@k@] S;
+  if (u < @us@) {
+    real r = 2 / u;
+    S = wl + (wl - 2) .* exp((wl - 1) * r) + (wl + 2) .* exp((-1 - wl) * r);
+    k2 -= 1 / (2 * t);
+    lc -= 0.5 * log(2 * pi()) + 1.5 * log(u);
+  } else {
+    real l = square(pi()) * u / 2;
+    S = s1 + exp(-3 * l) * s2 + exp(-8 * l) * s3;
+    lc += log(pi()) - l;
+  }
+  real b = v / d;
+  real zp = fmin(z[@k@], fmax(z[1], v * t));
+  real lead = k2 < 0 ? (k2 * zp + b) * zp
+                     : fmax((k2 * z[1] + b) * z[1], (k2 * z[@k@] + b) * z[@k@]);
+  real s = dot_product((0.5 * @q@) .* S, exp(k2 * z2 + b * z - lead));
+  return log(fmax(s, 1e-300)) + lead + lc;
+}
+", k = k, q = .ddm_range_quad(k)$w, us = .ddm_range_lit(.DDM_RANGE_SWITCH))
+}
+
+# sw with `k` start points: at one decision time (`m = 1`), or with st0 and `m`
+# time nodes
+#' @keywords internal
+.ddm_sw_rule_stan <- function(k, m = 1L) {
+  avg <- function(t) {
+    sprintf("cogmod_ddm_sw_avg%d(%s, a2, wl, z, z2, v, s22, s1, s2, s3)", k, t)
+  }
+  if (m == 1L) {
+    args <- ""
+    out <- sprintf("  return %s - 2 * log(a);", avg("t"))
+  } else {
+    q <- .ddm_range_quad(m)
+    args <- ", real st0, real h"
+    out <- sprintf("  array[%d] real lp = {
+%s
+  };
+  return log_sum_exp(lp) + log(h * t / st0) - 2 * log(a);", m, paste(
+      sprintf("    %s + h * %s + %s", q$lw, q$x1,
+              avg(sprintf("t * exp(h * %s)", q$x1))), collapse = ",\n"))
+  }
+  .ddm_range_fill("
+real cogmod_ddm_sw_rule@k@_@m@(real t, real a, real w, real v, real s22,
+                               real sw@args@) {
+  real a2 = square(a);
+  vector[@k@] wl = (1 - w) + (0.5 * sw) * @x@;
+  vector[@k@] z = a * wl;
+  vector[@k@] z2 = square(z);
+  vector[@k@] s1 = rep_vector(0, @k@);
+  vector[@k@] s2 = s1;
+  vector[@k@] s3 = s1;
+  if (t / a2 >= @us@) {
+    s1 = sin(pi() * wl);
+    s2 = 4 * (s1 .* cos(pi() * wl));
+    s3 = 3 * (s1 .* (3 - 4 * square(s1)));
+  }
+@out@
+}
+", k = k, m = m, args = args, out = out, x = .ddm_range_quad(k)$x,
+  us = .ddm_range_lit(.DDM_RANGE_SWITCH))
+}
+
+#' @keywords internal
+.ddm_range_stan <- function() {
+  lit <- .ddm_range_lit
+  nodes <- .DDM_RANGE_NODES
+  both <- nodes$both
+  dead <- .DDM_RANGE_DEAD
+  each <- function(x, f) paste(vapply(x, f, character(1)), collapse = "")
+  k_all <- sort(unique(c(nodes$sw, vapply(both, `[`, integer(1), 1L))))
+  use <- function(i) {
+    sprintf("return cogmod_ddm_sw_rule%d_%d(t, a, w, v, s22, sw, st0, h);",
+            both[[i]][1], both[[i]][2])
+  }
+  paste0(.ddm_range_fill("
+// The averages over a start-point range sw and a non-decision-time range st0,
+// by Gauss-Legendre rules over the density cogmod_wfpt_lpdf() computes. One rule
+// gives the value and, through autodiff, every partial. How many nodes a trial
+// gets depends on how much there is to resolve; where it changes, the log
+// density steps by 1e-5 at most.
+//
+// Time nodes go over log decision time s, u = exp(s), up to s = log(t), as in
+// .ddm_ldens_var() on the R side, whose comment says why. This is half the
+// length of that range. It starts at t - st0, or later where the density is
+// dead: where the exponent c / u, with c = z^2 / 2 and z the distance to the
+// boundary, exceeds by @dead@ its value at t or at the peak.
+real cogmod_ddm_st0_half(real t, real z, real st0) {
+  real c = square(z) / 2;
+  if (t - st0 > 1e-15 * t
+      && (t - st0) * (fmax(1.5 * t, c) + @dead@ * t) > c * t) {
+    // not a difference of logs, which cancels for a small st0
+    return -0.5 * log1p(-st0 / t);
+  }
+  if (c > 1.5 * t) return 0.5 * log1p(@dead@ * t / c);
+  return 0.5 * (log(@dead2@ * t) - 2 * log(z));
+}
+
+// st0 alone, over 7 or 13 time nodes. The nodes are vectors and nothing
+// branches per node, which is what keeps the trial loop within the size stanli
+// will map (past it, a gradient costs 2 to 40 times more). So each node
+// evaluates both series, the small-time one at min(u, us) and the large-time one
+// at max(u, us), and their product over the value at the switch us is the
+// density on either side of it. For the same reason no max() of a vector is
+// differentiated: stanli has no adjoint for it inside a mapped loop.",
+    dead = lit(dead), dead2 = lit(2 * (1.5 + dead))),
+    each(nodes$st0, .ddm_st0_rule_stan),
+    .ddm_range_fill("
+real cogmod_ddm_st0_lpdf(real t, real a, real w, real v, real sv, real st0) {
+  real z = a * (1 - w);
+  if (t > 1e140 * square(a) || t < 1e-140 * square(a) || z <= 0) {
+    return negative_infinity();
+  }
+  // A range this short is its midpoint, to rounding. The rule's weights carry
+  // log(range / st0), whose partials would cancel as st0 vanishes.
+  if (st0 < 1e-8 * t) return cogmod_wfpt_lpdf(t - st0 / 2 | a, w, v, sv);
+  real h = cogmod_ddm_st0_half(t, z, st0);
+  if (h < @h1@) return cogmod_ddm_st0_rule@m1@(t, a, w, v, sv, st0, h);
+  return cogmod_ddm_st0_rule@m2@(t, a, w, v, sv, st0, h);
+}
+
+// The average over the start points wl at one decision time, less 2 log(a).
+// s1, s2 and s3 are k sin(k pi wl), read only past the switch. lead is the
+// largest exponent over the range: at the peak v * t, held inside it, in the
+// fast half, at one of its ends in the slow half. A sum that rounds to nothing
+// is floored rather than returned early, because stanli expands an early return
+// at every call and there is one per time node.",
+    h1 = lit(.DDM_RANGE_H[1]), m1 = nodes$st0[1], m2 = nodes$st0[2]),
+    each(k_all, .ddm_sw_avg_stan), "
+// sw, alone or with st0. With both open the time nodes are shared by all the
+// start points, and laid out for the one nearest the boundary.",
+    each(nodes$sw, .ddm_sw_rule_stan),
+    each(both, function(p) .ddm_sw_rule_stan(p[1], p[2])),
+    .ddm_range_fill("
+// x is how far the log density moves over half the start-point range H, its
+// slope times H plus its curvature, at te: the time in the window nearest the
+// density's peak. Both come from the leading term of whichever series serves te.
+real cogmod_ddm_sw_lpdf(real t, real a, real w, real v, real sv, real sw,
+                        real st0) {
+  real z0 = a * (1 - w);
+  real H = 0.5 * a * sw;
+  if (t > 1e140 * square(a) || t < 1e-140 * square(a) || z0 - H <= 0) {
+    return negative_infinity();
+  }
+  real s22 = square(sv);
+  int point = st0 < 1e-8 * t;
+  real te = point ? t : fmin(t, fmax(t - st0, square(z0) / 3));
+  real x = (te < 0.35 * square(a) ? abs(v - z0 / te) + H / te
+                                  : abs(v + s22 * z0) + s22 * H)
+           * H / (1 + s22 * te);
+  if (point) {
+    if (x < @x1@) return cogmod_ddm_sw_rule@k1@_1(t - st0 / 2, a, w, v, s22, sw);
+    return cogmod_ddm_sw_rule@k2@_1(t - st0 / 2, a, w, v, s22, sw);
+  }
+  real h = cogmod_ddm_st0_half(t, z0 - H, st0);
+  if (x < @x1@ && h < @h1@) @use1@
+  if (x < @x2@ && h < @h2@) @use2@
+  @use3@
+}
+", x1 = lit(.DDM_RANGE_X[1]), x2 = lit(.DDM_RANGE_X[2]),
+    h1 = lit(.DDM_RANGE_H[1]), h2 = lit(.DDM_RANGE_H[2]),
+    k1 = nodes$sw[1], k2 = nodes$sw[2],
+    use1 = use(1), use2 = use(2), use3 = use(3)))
+}
 
 
 #' Translate `cogmod`'s parameterization into `rtdists`' one
@@ -1020,70 +1333,6 @@ real cogmod_wfpt_lpdf(real t, real a, real w, real v, real sv) {
 
 
 # The decision component, as the registry wants it ------------------------
-
-# Stan's `wiener_lpdf()` insists on a strictly positive non-decision time, but
-# the density depends on the time and the non-decision time only through their
-# difference, so the Stan code evaluates it at `(t + tau0, tau0)` and gets the
-# decision density at `t` exactly. The value is far below any RT resolution and
-# cancels to the last bit at every magnitude the density is ever asked about,
-# so it is a workaround for an argument check rather than an approximation. It
-# is written into the generated Stan code from here (see .DDM_STAN_PRELUDE);
-# the R density has no such check to appease and does not use it.
-#' @keywords internal
-.DDM_TAU0 <- 1e-10
-
-# The tolerance handed to Stan's 7-parameter `wiener_lpdf()`, the form the Stan
-# code falls through to when `sigmabias` or `sigmandt` is estimated. Stan
-# integrates the start point and the non-decision time out numerically
-# (adaptive cubature), and not once but eight times per observation: the
-# density, then each partial derivative in an integral of its own. This number
-# is the relative tolerance of every one of those integrals; Stan's default is
-# 1e-4.
-#
-# Measured 2026-09-18 (CmdStan 2.38.0, per observation and gradient, on the
-# benchmark of the report that prompted this): with only one of the two ranges
-# open the tolerance changes nothing - 102 us at 1e-4, 100 at 1e-3, 97 at 1e-2 -
-# because a one-dimensional integral is already settled by cubature's first
-# 15-point pass, so that cost is a floor. With both open, 274 us at 1e-4 falls
-# to 223 at 2e-4, 182 at 5e-4, 163 at 1e-3 and 153 at 1e-2: a 1.7x saving by
-# 1e-3 and nothing much after it, which is why this stops there. The
-# 5-parameter form, for comparison, is 5.4 us; the fast paths are untouched by
-# this. On the brms program benchmarks/gradient_cost.R emits - 5000 trials,
-# every dpar estimated - the gradient went from 3.25 s to 1.50 s, ratio 0.46
-# over 21 alternating blocks: more than the 1.7x above, the operating point
-# being a different one.
-#
-# What it costs in accuracy (benchmarks/gradient_check.R, cogmod_ddm, 22
-# points): the value still agrees with the R density to 1e-5 across
-# test-model_ddm.R's grid, but the gradient's relative error against central
-# differences is about 2e-5 at a typical point where Stan's default gave 2e-6,
-# and 1.2e-4 at the one tail point that now exceeds the check's 1e-4 gate -
-# `ndt` 2.5 log units above its start, where nearly every trial has fallen to
-# the outlier component. The step happens at the first loosening: 3e-4, 5e-4
-# and 1e-3 measure the same error at every one of those points, so there is no
-# intermediate value that keeps the default's accuracy and any of the saving.
-# The known-bad point (`sigmandt` pushed wide, see .GP_KNOWN in the check) is
-# unrelated to this number and moves around with it - 13 at 1e-4, 5e-4 at
-# 5e-4, 0.06 at 1e-3.
-#
-# And in a fit (benchmarks/ddm_precision/, same day): the intercept-only
-# 7-parameter model on 100 simulated trials, 4 chains, both tolerances from
-# the same start, metric and seed. End to end (100 warmup + 200 draws) and
-# again with adaptation off from one shared adapted state (200 draws), the
-# sampler did not notice the looser gradient - 24 leapfrog steps per iteration
-# either way, the same step size, acceptance 0.90 -> 0.92, divergences 10 -> 7
-# and 11 -> 7, min bulk ESS 206 -> 248 and 224 -> 261 (noise at 800 draws,
-# but not lower) - while a gradient cost 883 -> 445 ms and 830 -> 435 ms. Min
-# ESS per CPU second: x2.4 and x2.2. The same fit says the report's 274 us
-# per observation is a benign point: here it was 8.3 ms at the default
-# tolerance, thirty times that, with the posterior at sigmandt ~ 0.03 s and
-# sigmadrift ~ 0.7 - and Laplace draws in the tails cost seconds per
-# evaluation, which is cubature's 6000-evaluation cap times eight integrals.
-# If the trade ever looks wrong in a fit, this constant is the one line to
-# change back.
-#' @keywords internal
-.DDM_WIENER_PRECISION <- 1e-3
-
 
 # Log-density of the diffusion finishing at decision time `t` (already net of
 # the non-decision time) at the boundary named by `k`: 1 is upper, 0 lower.
@@ -1468,11 +1717,8 @@ real cogmod_wfpt_lpdf(real t, real a, real w, real v, real sv) {
     drift = p$mu,
     boundary = p$boundary,
     bias = p$bias,
-    # Zero rather than `.DDM_TAU0`, unlike the density: that placeholder exists
-    # only to get past rwiener()'s and dwiener()'s rejection of a zero
-    # non-decision time, and this sampler has no such check to appease. Starting
-    # at zero also leaves `draw_trialwise()` drawing the st0 offset on its own
-    # scale, which is what gets added back below.
+    # Zero, so that `draw_trialwise()` draws the st0 offset alone, which is
+    # what gets added back below.
     ndt = numeric(n),
     sigmadrift = p$sigmadrift,
     sigmabias = p$sigmabias,
@@ -1491,115 +1737,33 @@ real cogmod_wfpt_lpdf(real t, real a, real w, real v, real sv) {
 
 # Stanvars ----------------------------------------------------------------
 
-# The Stan literals are generated from `.DDM_TAU0` and `.DDM_WIENER_PRECISION`
-# rather than written out, so the two implementations cannot end up shifted by
-# different amounts. One sprintf() template per function, because R refuses a
-# format string longer than 8192 characters; the 4- and 5-parameter density,
-# .WFPT_STAN, is its own.
+# One template per function where they are filled in by sprintf(), because R
+# refuses a format string longer than 8192 characters.
 #' @keywords internal
-.DDM_STAN_PRELUDE <- paste0(sprintf("
-// The decision component: the Wiener density at the decision time. `w` is
-// the starting point of whichever boundary is being scored, so the caller flips
-// both it and the drift for the lower one.
-//
-// With the start-point and non-decision-time ranges both zero, that density is
-// cogmod_wfpt_lpdf(), whether or not sigmadrift is estimated. Otherwise it is
-// Stan's 7-parameter wiener_lpdf(), which integrates the ranges out by adaptive
-// quadrature: 100 us per observation and gradient with one of them nonzero,
-// about 160 with both at the tolerance .DDM_WIENER_PRECISION passes it
-// (2026-09-18). The test is for *exact* zero, so an estimated sigmabias or
-// sigmandt never takes the cheap path however small it gets; only fixing it in
-// bf() does.
-//
-// The shift is applied by the mixture around this, so the diffusion's own
-// non-decision time should be zero - but wiener_lpdf() rejects that outright,
-// and the density depends on the time and the non-decision time only through
-// their difference. So both are offset by the same %s, exactly as the R side
-// offsets them (see .DDM_TAU0). It is a workaround for an argument check rather
-// than an approximation: at that magnitude the offset cancels to the last bit.
-//
+.DDM_STAN_PRELUDE <- paste0("
+// The decision component: the Wiener density at the decision time, net of the
+// non-decision time. `w` is the starting point of whichever boundary is being
+// scored, so the caller flips both it and the drift for the lower one.
+", .WFPT_STAN, .ddm_range_stan(), "
 // sigmabias is a fraction of the widest start-point range that keeps the start
 // point inside the boundaries, so sw = sigmabias * fmin(2w, 2(1-w)) - which is
 // the same number for w and 1 - w, as it must be. sigmandt is st0 itself, in
 // the same unit as Y, with the shift as its lower bound.
-
-// A cheap estimate of the log first-passage density, used only to keep Stan's
-// 7-parameter wiener_lpdf() out of the region where its density underflows -
-// never as the density itself. There that function returns -inf with NaN
-// partial derivatives, and a NaN partial is not made harmless by the mixture
-// weight on it being zero: reverse-mode multiplies the (zero) adjoint into the
-// stored partial, and 0 * NaN is NaN, so a single such trial turns the gradient
-// of the whole model to NaN. That is what \"Error evaluating model log
-// probability: Non-finite gradient\" reports during a Pathfinder search, and
-// it is also why such a fit collects divergent transitions - a proposal whose
-// gradient is not finite is rejected as one.
 //
-// The two series Navarro & Fuss give for the driftless, unit-boundary density
-// at rescaled time tau = t / boundary^2 are each exact in their own tail and a
-// wild extrapolation outside it, so the smaller of the two leading terms is the
-// one to believe. Integrating a normal drift out of the density is closed-form,
-// so sv enters as a factor rather than as another series. The 7-parameter
-// density averages over a start point spread across sw and a non-decision time
-// spread across st0, so what matters there is whether *any* point of those
-// ranges has a representable density. Each term is therefore taken at
-// whichever end of each range makes it largest.
-real cogmod_ddm_log_density_scale(real t, real v, real boundary, real w,
-                                  real sv, real sw, real st0) {
-  real w_lo = fmax(w - sw / 2, 1e-12);
-  real w_hi = fmin(w + sw / 2, 1 - 1e-12);
-  real t_lo = fmax(t - st0, 1e-12);
-  real tau_hi = t / square(boundary);
-  real tau_lo = t_lo / square(boundary);
-
-  // The small-time term rises with the decision time and peaks at a start
-  // point of sqrt(tau); the large-time term falls with the decision time and
-  // peaks at the start point nearest the midpoint.
-  real ws = fmin(fmax(sqrt(tau_hi), w_lo), w_hi);
-  real small = log(ws) - square(ws) / (2 * tau_hi)
-               - 0.5 * log(2 * pi() * tau_hi^3);
-  real wl = fmin(fmax(0.5, w_lo), w_hi);
-  real large = log(pi()) - square(pi()) * tau_lo / 2 + log(sin(pi() * wl));
-
-  // The drift factor, which at sv = 0 is just exp(-v * boundary * w -
-  // v^2 * t / 2). Dropping the -log(sqrt(1 + sv^2 t)) that goes with it only
-  // makes the estimate larger, which is the harmless direction.
-  real num = -square(v) * t_lo - 2 * v * boundary * (v > 0 ? w_lo : w_hi)
-             + square(sv * boundary * w_hi);
-  real drift = num / (2 * (1 + square(sv) * (num > 0 ? t_lo : t)));
-
-  return -2 * log(boundary) + fmin(small, large) + drift;
-}
-", formatC(.DDM_TAU0, format = "g", digits = 17, width = 1)), .WFPT_STAN, sprintf("
+// The tests are for *exact* zero, so an estimated range is always averaged
+// over, however small it gets; only fixing it in bf() takes a cheaper path.
 real cogmod_ddm_decision_lpdf(real t, real v, real boundary, real w,
                               real sigmadrift, real sigmabias, real sigmandt) {
-  real tau0 = %s;
-  // Below the offset the Wiener density has underflowed to zero anyway, so
-  // -inf is the answer to double precision as well as the safe one.
-  if (t <= tau0) return negative_infinity();
-  real sw = sigmabias * fmin(2 * w, 2 * (1 - w));
-
-  // The 4- and 5-parameter forms: cogmod_wfpt_lpdf() is sound everywhere, so
-  // nothing routes around it.
-  if (sw == 0 && sigmandt == 0) {
-    return cogmod_wfpt_lpdf(t | boundary, w, v, sigmadrift);
+  if (sigmabias > 0) {
+    real sw = sigmabias * fmin(2 * w, 2 * (1 - w));
+    return cogmod_ddm_sw_lpdf(t | boundary, w, v, sigmadrift, sw, sigmandt);
   }
-
-  // The 7-parameter form returns -inf with NaN partials where its density
-  // underflows. Where the estimate puts it below -600, the answer is that
-  // -inf - only as a constant, which carries no partial derivatives to poison
-  // the gradient with. The threshold stops over 100 log units short of
-  // underflow (-745), far more slack than the estimate's error.
-  if (cogmod_ddm_log_density_scale(t, v, boundary, w, sigmadrift, sw,
-                                   sigmandt) < -600) {
-    return negative_infinity();
+  if (sigmandt > 0) {
+    return cogmod_ddm_st0_lpdf(t | boundary, w, v, sigmadrift, sigmandt);
   }
-  real y = t + tau0;
-  return wiener_lpdf(y | boundary, tau0, w, v, sigmadrift, sw, sigmandt, %s);
+  return cogmod_wfpt_lpdf(t | boundary, w, v, sigmadrift);
 }
-",
-  formatC(.DDM_TAU0, format = "g", digits = 17, width = 1),
-  formatC(.DDM_WIENER_PRECISION, format = "g", digits = 17, width = 1)
-))
+")
 
 
 #' @keywords internal
