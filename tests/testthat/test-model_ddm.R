@@ -127,13 +127,11 @@ test_that("poutlier = 0 recovers the plain shifted diffusion", {
 })
 
 
-test_that("the tau0 offset is exactly that: an offset", {
+test_that("ndt shifts the Wiener density and does nothing else", {
   skip_if_not_installed("RWiener") # brms::dwiener() calls it
-  # brms::dwiener() refuses a zero non-decision time, but the density depends on
-  # the time and the non-decision time only through their difference, so the
-  # decision component is evaluated at (t + tau0, tau0). This checks that the
-  # shift really does cancel: the mixture density at ndt must equal the plain
-  # Wiener density with that same ndt.
+  # The decision component is evaluated at Y - ndt, with no non-decision time of
+  # its own. The mixture density at ndt must equal the plain Wiener density
+  # with that same ndt.
   y <- c(0.21, 0.3, 0.8, 3)
   for (k in 0:1) {
     expect_equal(
@@ -679,22 +677,15 @@ test_that("stanvars carry the likelihood with the outlier component", {
   expect_true(grepl("log_mix\\(poutlier", code))
   expect_true(grepl("half Normal with scale 0.2", code))
   expect_true(grepl("real cogmod_ddm_decision_lpdf", code))
-  # the 4- and 5-parameter forms are the package's own series (.WFPT_STAN),
-  # and only the 7-parameter form is Stan's
-  expect_true(grepl("real cogmod_wfpt_lpdf", code, fixed = TRUE))
+  # every form is the package's own series (.WFPT_STAN), or an average over it:
+  # Stan's wiener_lpdf() is mentioned in comments, never called
   expect_true(grepl("return cogmod_wfpt_lpdf(t | boundary, w, v, sigmadrift);",
                     code, fixed = TRUE))
-  expect_false(grepl("wiener_lpdf(y | boundary, tau0, w, v)", code, fixed = TRUE))
-  expect_false(grepl("wiener_lpdf(y | boundary, tau0, w, v, sigmadrift)", code,
-                     fixed = TRUE))
-  # ...and that one carries the package's tolerance, not Stan's
-  # default: it is generated from .DDM_WIENER_PRECISION, so check that number
-  expect_true(grepl(
-    sprintf("wiener_lpdf\\(y \\| boundary, tau0, w, v, sigmadrift, sw, sigmandt, %s\\)",
-            formatC(cogmod:::.DDM_WIENER_PRECISION, format = "g", digits = 17,
-                    width = 1)),
-    code
-  ))
+  expect_true(grepl("return cogmod_ddm_st0_lpdf(t | boundary, w, v, sigmadrift, sigmandt);",
+                    code, fixed = TRUE))
+  expect_true(grepl("return cogmod_ddm_sw_lpdf(t | boundary, w, v, sigmadrift, sw, sigmandt);",
+                    code, fixed = TRUE))
+  expect_false(grepl("wiener_lpdf(", gsub("//[^\n]*", "", code), fixed = TRUE))
   # the old parameterization is gone
   expect_false(grepl("real tau,", code))
   expect_false(grepl("real minrt", code))
@@ -702,13 +693,23 @@ test_that("stanvars carry the likelihood with the outlier component", {
 })
 
 
-test_that("the Stan offset is generated from the R one", {
-  # They have to be the same number, so only one of them is written down.
-  code <- cogmod_ddm_stanvars()[[1]]$scode
-  expect_true(grepl(sprintf("real tau0 = %s;",
-                            formatC(cogmod:::.DDM_TAU0, format = "g",
-                                    digits = 17, width = 1)),
-                    code, fixed = TRUE))
+test_that("the Stan quadrature rules are Gauss-Legendre, to the digits printed", {
+  # The literals are symmetrised and rounded so that they come out the same on
+  # every machine; they still have to be the rule.
+  for (n in unique(unlist(cogmod:::.DDM_RANGE_NODES))) {
+    q <- cogmod:::.ddm_range_quad(n)
+    read <- function(v) as.numeric(strsplit(gsub("[]['\n]", "", v), ", ")[[1]])
+    x <- read(q$x)
+    w <- read(q$w)
+    expect_length(x, n)
+    expect_equal(x, -rev(x))
+    expect_equal(x[(n + 1) / 2], 0)
+    # exact for polynomials up to degree 2n - 1
+    k <- seq(0, 2 * n - 2, by = 2)
+    expect_equal(vapply(k, function(d) sum(w * x^d), 0), 2 / (k + 1), tolerance = 1e-13)
+    expect_equal(as.numeric(q$x1), x - 1, tolerance = 1e-13)
+    expect_equal(as.numeric(q$lw), log(w), tolerance = 1e-13)
+  }
 })
 
 
@@ -728,15 +729,14 @@ test_that("Stan cogmod_ddm_lpdf matches dcogmod_ddm", {
     ndt = c(0, 0.15, 0.4),
     poutlier = c(0, 0.001, 0.4),
     dec = 0:1,
-    # the three Stan branches - 4-, 5- and 7-parameter - all have to be swept,
-    # and the 7-parameter one is where the quadrature lives
+    # every Stan branch has to be swept: neither range, one of them, or both
     always = function(g) {
       g$boundary == 1.2 & g$bias == 0.5 & g$ndt == 0.15 & g$poutlier == 0.001
     }
   )
   # The regime of rtdists issue #28 - the st0 range reaching down to fast
   # decision times, the start point near the responding boundary - where the R
-  # side used to be out by up to 3%. Every cell is in the 7-parameter branch.
+  # side used to be out by up to 3%, and where a fixed rule is longest.
   hard <- expand.grid(
     Y = 0.1 + c(0.025, 0.16, 0.2), mu = 0.5, boundary = 0.5, bias = c(0.1, 0.3),
     sigmadrift = c(0, 0.3), sigmabias = c(0, 0.5), sigmandt = c(0.16, 0.2),
@@ -753,12 +753,10 @@ test_that("Stan cogmod_ddm_lpdf matches dcogmod_ddm", {
       expect_equal(stan, r)
     } else {
       # Relative, not absolute. The floor is looser than the closed-form
-      # families manage because the 7-parameter branch is adaptive quadrature on
-      # the Stan side and fixed-node Gauss-Legendre on the R side: the two
-      # integrate the same function by different rules. The R side agrees with
-      # itself at 400 nodes to 1e-9 on every cell here (see the quadrature test
-      # above), and the worst cells sit at 2e-6, which is Stan's own stopping
-      # tolerance - so this is as tight as the comparison can be made.
+      # families manage because the averages over sigmabias and sigmandt take
+      # fewer nodes in Stan than in R. The R side agrees with itself at 400
+      # nodes to 1e-9 on every cell here (see the quadrature test above), so
+      # this is the Stan rule's own error; the worst cell sits at 5e-6.
       expect_lt(abs(stan - r) / max(1, abs(r)), 1e-5)
     }
   }
@@ -777,12 +775,83 @@ test_that("Stan cogmod_ddm_lpdf matches dcogmod_ddm", {
 })
 
 
+test_that("a vanishing sigmabias or sigmandt gives the density without it, in R", {
+  # The R side of the test below. The sigmandt average runs over a log-time
+  # range whose length was a difference of logs: it cancelled below 1e-11 of
+  # the decision time, and gave a density of zero once `t - sigmandt` rounded
+  # to `t`, so log_lik() was -Inf for a draw that small.
+  f <- function(sb, st0, sv) {
+    dcogmod_ddm(c(0.22, 0.5, 4.2), drift = 0.7, boundary = 1.2, bias = 0.4,
+                ndt = 0.2, response = 1, sigmadrift = sv, sigmabias = sb,
+                sigmandt = st0, log = TRUE)
+  }
+  for (sv in c(0, 0.8)) {
+    ref <- f(0, 0, sv)
+    for (e in c(1e-300, 1e-100, 1e-17, 1e-14, 1e-11)) {
+      expect_equal(f(0, e, sv), ref, tolerance = 1e-8)
+      expect_equal(f(e, 0, sv), ref, tolerance = 1e-8)
+      expect_equal(f(e, e, sv), ref, tolerance = 1e-8)
+    }
+  }
+})
+
+
+test_that("a vanishing sigmabias or sigmandt gives the density without it, in Stan", {
+  skip_on_cran()
+  skip_if_not_installed("cmdstanr")
+
+  # Neither link reaches zero, so a fit can propose a range as small as it
+  # likes: 1e-300 has to give the number that exactly 0 does. A range that was a
+  # difference of logs would cancel here.
+  lpdf <- stan_fun("cogmod_ddm_decision")
+  tiny <- c(1e-300, 1e-100, 1e-16, 1e-11)
+  for (t in c(0.02, 0.3, 4)) for (sv in c(0, 0.8)) {
+    ref <- lpdf(t, 0.7, 1.2, 0.4, sv, 0, 0)
+    for (e in tiny) {
+      expect_equal(lpdf(t, 0.7, 1.2, 0.4, sv, 0, e), ref, tolerance = 1e-8)
+      expect_equal(lpdf(t, 0.7, 1.2, 0.4, sv, e, 0), ref, tolerance = 1e-8)
+      expect_equal(lpdf(t, 0.7, 1.2, 0.4, sv, e, e), ref, tolerance = 1e-8)
+    }
+  }
+  # and the two sides of the switch to the midpoint agree
+  for (r in c(0.99e-8, 1.01e-8)) {
+    expect_equal(lpdf(0.3, 0.7, 1.2, 0.4, 0.8, 0, r * 0.3),
+                 lpdf(0.3, 0.7, 1.2, 0.4, 0.8, 0, 0), tolerance = 1e-7)
+    expect_equal(lpdf(0.3, 0.7, 1.2, 0.4, 0.8, 0.5, r * 0.3),
+                 lpdf(0.3, 0.7, 1.2, 0.4, 0.8, 0.5, 0), tolerance = 1e-7)
+  }
+})
+
+
+test_that("a response with no density at any node is -Inf in Stan, never NaN", {
+  skip_on_cran()
+  skip_if_not_installed("cmdstanr")
+
+  # log_sum_exp() of nothing but -Inf has a NaN gradient, so every average
+  # returns a constant -Inf there. The gradient itself is checked by
+  # benchmarks/gradient_check.R; what can be seen here is that the value is
+  # -Inf, and that the mixture is then the outlier component alone.
+  dens <- stan_fun("cogmod_ddm_decision")
+  lpdf <- stan_fun("cogmod_ddm")
+  for (sb in c(0, 0.5)) for (st0 in c(0, 0.1)) for (sv in c(0, 0.8)) {
+    # a boundary so wide that the rescaled time underflows the guard
+    expect_identical(dens(0.3, 0.5, 1e80, 0.5, sv, sb, st0), -Inf)
+    expect_equal(lpdf(0.5, 0.5, 1e80, 0.5, sv, sb, st0, 0.2, 0.02, 1L),
+                 log(0.02) + stats::dnorm(0.5, 0, 0.2, log = TRUE),
+                 tolerance = 1e-12)
+    # far in the tail, but representable: finite
+    expect_true(is.finite(dens(1e-6, 0.5, 2, 0.5, sv, sb, st0)))
+    expect_true(is.finite(dens(500, 3, 1, 0.5, sv, sb, st0)))
+  }
+})
+
+
 test_that("the 4- and 5-parameter Stan density is the R series, to 1e-10", {
   skip_on_cran()
   skip_if_not_installed("cmdstanr")
 
   # Both sides run the same series (.ddm_lfpt0() and .WFPT_STAN), so the
-  # comparison can be far tighter than the 7-parameter one above. The grid
+  # comparison can be far tighter than the one above. The grid
   # reaches both tails - rescaled times from 1e-3 to 8000 - and start points
   # 1e-4 from either boundary, where the two sums arranged against
   # cancellation do their work. `poutlier = 0` leaves the decision density
@@ -901,7 +970,7 @@ test_that("cogmod_priors fences off the three variability parameters", {
     p$prior[p$dpar == dp & p$class == cls & nzchar(p$prior)]
   }
   expect_equal(pick("sigmadrift", "Intercept"), "normal(0, 1)")
-  expect_equal(pick("sigmabias", "Intercept"), "normal(-2, 1)")
+  expect_equal(pick("sigmabias", "Intercept"), "normal(-1.5, 1.5)")
   expect_equal(pick("sigmandt", "Intercept"), "normal(-3, 1)")
   for (dp in c("sigmadrift", "sigmabias", "sigmandt")) {
     expect_equal(pick(dp, "b"), "normal(0, 0.5)", label = paste(dp, "slope"))
@@ -911,7 +980,7 @@ test_that("cogmod_priors fences off the three variability parameters", {
   f2 <- brms::bf(RT | dec(Error) ~ 1, family = cogmod_ddm())
   p2 <- cogmod_priors(f2, d)
   expect_equal(p2$prior[p2$class == "sigmadrift"], "lognormal(-1, 0.75)")
-  expect_equal(p2$prior[p2$class == "sigmabias"], "beta(1, 5)")
+  expect_equal(p2$prior[p2$class == "sigmabias"], "beta(1, 3)")
   expect_equal(p2$prior[p2$class == "sigmandt"], "lognormal(-3, 1)")
 
   for (form in list(f, f2)) {

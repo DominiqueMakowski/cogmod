@@ -249,27 +249,36 @@ vignettes for more detailed examples.
   the finishing-time *order* on every trial, so choice probabilities are
   exactly the LBA’s and only the RT shape changes - a built-in unit
   test. A collapsing threshold is the additive cousin
-  (`c(t) = b - b(t)`) and *does* move accuracy. **Ballistic
-  Ornstein-Uhlenbeck** (`dx/dt = v + gamma x`, so `a = exp(gamma t)`):
-  the Leaky Competing Accumulator ([Usher & McClelland,
-  2001](https://doi.org/10.1037/0033-295X.108.3.550)) without noise or
-  inhibition; `gamma < 0` is leak, `gamma > 0` self-excitation ([Bogacz
-  et al., 2006](https://doi.org/10.1037/0033-295X.113.4.700)). The start
-  point is amplified or forgotten over time, an accumulator finishes
-  only if `z + v / gamma > 0`, so bias and drift interact and accuracy
-  changes; and with piecewise-constant input the integral stays
-  analytic, giving primacy (`gamma > 0`) or recency (`gamma < 0`) - the
-  LCA’s signature phenomenon with a closed-form likelihood.
-  Accumulator-specific `gamma` is cheap; ballistic lateral inhibition
-  keeps affinity but makes the winner’s density a bivariate integral
-  over the start-point box; a floor at zero breaks affinity and is out
-  of scope. **Literal gravity** (`dx/dt = v + gamma / (b - x)^2`) is not
-  affine in `v`, needs a one-dimensional quadrature and loses the
-  composability, so only if a story specifically needs
-  distance-dependent attraction. Expect `gamma` to trade off against
-  threshold and drift scale, since curvature acts on the tail exactly
-  where the drift distributions differ; recover before believing
-  anything.
+  (`c(t) = b - b(t)`) and *does* move accuracy. So is a **conflict
+  pulse**, `c(t) = A (t / tau) exp(1 - t / tau)` on the accumulator the
+  distractor points to: the automatic activation of the Diffusion Model
+  for Conflict tasks ([Ulrich et al.,
+  2015](https://doi.org/10.1016/j.cogpsych.2015.02.005)), which
+  [dRiftDM](https://github.com/bucky2177/dRiftDM) fits in its diffusion
+  form. The pulse falls again, so the wrapper is exact only while no
+  trajectory drops back under the threshold after crossing it. Low
+  priority: against that model’s own predictions, `cogmod_ddm()` with
+  the drift and `bias` both varying by congruency came closer, at no
+  extra cost. **Ballistic Ornstein-Uhlenbeck** (`dx/dt = v + gamma x`,
+  so `a = exp(gamma t)`): the Leaky Competing Accumulator ([Usher &
+  McClelland, 2001](https://doi.org/10.1037/0033-295X.108.3.550))
+  without noise or inhibition; `gamma < 0` is leak, `gamma > 0`
+  self-excitation ([Bogacz et al.,
+  2006](https://doi.org/10.1037/0033-295X.113.4.700)). The start point
+  is amplified or forgotten over time, an accumulator finishes only if
+  `z + v / gamma > 0`, so bias and drift interact and accuracy changes;
+  and with piecewise-constant input the integral stays analytic, giving
+  primacy (`gamma > 0`) or recency (`gamma < 0`) - the LCA’s signature
+  phenomenon with a closed-form likelihood. Accumulator-specific `gamma`
+  is cheap; ballistic lateral inhibition keeps affinity but makes the
+  winner’s density a bivariate integral over the start-point box; a
+  floor at zero breaks affinity and is out of scope. **Literal gravity**
+  (`dx/dt = v + gamma / (b - x)^2`) is not affine in `v`, needs a
+  one-dimensional quadrature and loses the composability, so only if a
+  story specifically needs distance-dependent attraction. Expect `gamma`
+  to trade off against threshold and drift scale, since curvature acts
+  on the tail exactly where the drift distributions differ; recover
+  before believing anything.
 - [ ] **Expected-RT attractor (a prior over decision time).**
   Hypothesis: given a goal the system holds a prior `T*` on how long the
   decision *should* take, and trajectories heading to finish early are

@@ -78,13 +78,16 @@ gp_class <- function(fam) {
 .GP_VARIANTS <- list(
   # The DDM with all three variabilities fixed at 0 ("DDM-4"), the most common
   # configuration, and with sigmadrift alone estimated ("DDM-5"): the two
-  # routes to cogmod_wfpt_lpdf(), the package's own Stan series
-  # (benchmarks/wiener_stan/README.md). With every dpar estimated, the default
-  # program reaches only Stan's 7-parameter wiener_lpdf().
+  # routes to cogmod_wfpt_lpdf() itself (benchmarks/wiener_stan/README.md).
+  # Then sigmadrift with one range, sigmandt or sigmabias: each has its own
+  # average over that density (benchmarks/ddm_sigmandt/README.md). The default
+  # program, with every dpar estimated, reaches only the average over both.
   cogmod_ddm4 = list(family = "cogmod_ddm",
                      fixed = c(sigmadrift = 0, sigmabias = 0, sigmandt = 0)),
   cogmod_ddm5 = list(family = "cogmod_ddm",
-                     fixed = c(sigmabias = 0, sigmandt = 0))
+                     fixed = c(sigmabias = 0, sigmandt = 0)),
+  cogmod_ddm6_st0 = list(family = "cogmod_ddm", fixed = c(sigmabias = 0)),
+  cogmod_ddm6_sw = list(family = "cogmod_ddm", fixed = c(sigmandt = 0))
 )
 
 # The family a program key builds: itself, or a variant's family.
@@ -110,7 +113,7 @@ gp_describe <- function(key) {
 
 # The program keys to build: every family, each followed by its variants.
 # `select` narrows it to some families or variants; a family brings its
-# variants along, so that asking for cogmod_ddm checks both its programs.
+# variants along, so that asking for cogmod_ddm checks all its programs.
 gp_programs <- function(select = character(0)) {
   fams <- gp_families()
   var_fam <- vapply(.GP_VARIANTS, `[[`, "", "family")

@@ -455,11 +455,12 @@
       "boundary <= 0 || bias <= 0 || bias >= 1 || sigmadrift < 0",
       "|| sigmabias < 0 || sigmabias >= 1 || sigmandt < 0"
     ),
+    # One call with the lower boundary's arguments flipped, not one call per
+    # boundary: stanli counts both towards the size of the trial loop it will
+    # map, and with both ranges open two would not fit.
     stan_dens = paste0(
-      "dec == 1",
-      "\n      ? cogmod_ddm_decision_lpdf(t_adj | mu, boundary, bias,",
-      " sigmadrift, sigmabias, sigmandt)",
-      "\n      : cogmod_ddm_decision_lpdf(t_adj | -mu, boundary, 1 - bias,",
+      "cogmod_ddm_decision_lpdf(t_adj | dec == 1 ? mu : -mu,",
+      "\n      boundary, dec == 1 ? bias : 1 - bias,",
       " sigmadrift, sigmabias, sigmandt)"
     ),
     prelude = ".DDM_STAN_PRELUDE",
@@ -477,6 +478,13 @@
     # then. brms leaves all three flat, which is an improper posterior. They are
     # also the parameters the DDM literature agrees are hardest to recover, so
     # the priors are deliberately tight rather than merely proper.
+    #
+    # `sigmabias` is the exception since 0.3.7. normal(-1.5, 1.5) keeps the
+    # mass normal(-2, 1) had below 0.05 and adds a tail above 0.5, where that
+    # one had 2%: too little for a short data set to pull a large range back
+    # up, and `ndt` followed it down. beta(1, 3) has the same mean on the
+    # natural scale. The recovery study behind both is in
+    # benchmarks/ddm7/README.md; do not tighten either without it.
     #
     # The natural-scale rows matter more here than elsewhere: leaving a
     # variability parameter out of bf() is the common way to write the model,
@@ -512,7 +520,7 @@
       bias = c(link = "logistic(0, 1)", slope = "normal(0, 0.5)"),
       sigmadrift = c(link = "normal(0, 1)", nat = "lognormal(-1, 0.75)",
                      slope = "normal(0, 0.5)"),
-      sigmabias = c(link = "normal(-2, 1)", nat = "beta(1, 5)",
+      sigmabias = c(link = "normal(-1.5, 1.5)", nat = "beta(1, 3)",
                     slope = "normal(0, 0.5)"),
       sigmandt = c(link = "normal(-3, 1)", nat = "lognormal(-3, 1)",
                    slope = "normal(0, 0.5)")

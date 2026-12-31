@@ -153,7 +153,7 @@ for one left out (see \emph{Parameters left out of the formula}).\tabular{lllll}
    \code{boundary} \tab \code{\link[=cogmod_ddm]{cogmod_ddm()}} \tab \code{normal(1, 1)} \tab \code{lognormal(0.27, 0.5)} \tab \code{normal(0, 0.5)} \cr
    \code{bias} \tab \code{\link[=cogmod_ddm]{cogmod_ddm()}} \tab \code{logistic(0, 1)} \tab \code{brms}'s \code{beta(1, 1)} \tab \code{normal(0, 0.5)} \cr
    \code{sigmadrift} \tab \code{\link[=cogmod_ddm]{cogmod_ddm()}} \tab \code{normal(0, 1)} \tab \code{lognormal(-1, 0.75)} \tab \code{normal(0, 0.5)} \cr
-   \code{sigmabias} \tab \code{\link[=cogmod_ddm]{cogmod_ddm()}} \tab \code{normal(-2, 1)} \tab \code{beta(1, 5)} \tab \code{normal(0, 0.5)} \cr
+   \code{sigmabias} \tab \code{\link[=cogmod_ddm]{cogmod_ddm()}} \tab \code{normal(-1.5, 1.5)} \tab \code{beta(1, 3)} \tab \code{normal(0, 0.5)} \cr
    \code{mu} \tab \code{\link[=cogmod_exgaussian]{cogmod_exgaussian()}}, \code{\link[=cogmod_geg]{cogmod_geg()}} \tab \code{normal(0.4, 0.25)} \tab - \tab \code{brms}'s \cr
    \code{sigma} \tab \code{\link[=cogmod_exgaussian]{cogmod_exgaussian()}}, \code{\link[=cogmod_geg]{cogmod_geg()}} \tab \code{normal(-2.3, 0.7)} \tab \code{lognormal(-2.3, 0.7)} \tab \code{normal(0, 0.5)} \cr
    \code{shape} \tab \code{\link[=cogmod_geg]{cogmod_geg()}} \tab \code{normal(0, 0.5)} \tab \code{lognormal(0, 0.5)} \tab \code{normal(0, 0.5)} \cr

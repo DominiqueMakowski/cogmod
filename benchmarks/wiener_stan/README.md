@@ -21,7 +21,9 @@ Stan Math kernels, and `wiener_lpdf()` is one of them, run on a nested tape.
 So the density is written in the Stan language, in the prelude, where it
 runs on both engines (and rstan). It replaces the DDM-4 and DDM-5 call
 site of `cogmod_ddm_decision_lpdf()`: the certificate, the router and both
-Stan calls there. The 7-parameter call site is untouched.
+Stan calls there. The 7-parameter call site was left alone here; since 0.3.7
+it is an average of this density over fixed nodes, and Stan's `wiener_lpdf()`
+and the router are gone (`benchmarks/ddm_sigmandt/README.md`).
 
 ## Short answer
 
@@ -393,4 +395,5 @@ Not measured:
   accurate, and wiener5's tail gradients are off by up to 84x, which can
   matter in warmup, so ESS per second may move by more or less than the
   cost ratio.
-- **The DDM-7.** Its call site is untouched.
+- **The DDM-7.** Its call site was untouched; see
+  `benchmarks/ddm_sigmandt/README.md` for its replacement in 0.3.7.

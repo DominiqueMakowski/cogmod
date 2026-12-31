@@ -9,11 +9,8 @@ opt <- gp_args(list(pkg = ".", n = 300L, reps = 11L,
                     out = file.path(Sys.getenv("TEMP"), "wiener_stan_ladder")))
 gp_load(opt$pkg)
 dir.create(opt$out, recursive = TRUE, showWarnings = FALSE)
-.GP_VARIANTS <- c(.GP_VARIANTS, list(
-  ddm6_st0 = list(family = "cogmod_ddm", fixed = c(sigmabias = 0)),
-  ddm6_sw = list(family = "cogmod_ddm", fixed = c(sigmandt = 0))))
-keys <- c(ddm4 = "cogmod_ddm4", ddm5 = "cogmod_ddm5", ddm6_st0 = "ddm6_st0",
-          ddm6_sw = "ddm6_sw", ddm7 = "cogmod_ddm")
+keys <- c(ddm4 = "cogmod_ddm4", ddm5 = "cogmod_ddm5", ddm6_st0 = "cogmod_ddm6_st0",
+          ddm6_sw = "cogmod_ddm6_sw", ddm7 = "cogmod_ddm")
 em <- gp_emit(file.path(opt$out, "programs"), unname(keys), n = opt$n, extremes = FALSE)
 fits <- lapply(seq_len(nrow(em)), function(i) {
   cat("compiling", em$family[i], "\n")

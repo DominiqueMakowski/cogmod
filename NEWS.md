@@ -1,3 +1,69 @@
+# cogmod 0.3.7
+
+## Breaking changes
+
+* **`cogmod_ddm()`'s default prior on `sigmabias` is wider:**
+  `normal(-1.5, 1.5)` on the logit link instead of `normal(-2, 1)`, and
+  `beta(1, 3)` instead of `beta(1, 5)` when `sigmabias` is left out of `bf()`.
+  A model that estimates `sigmabias` and is refitted under 0.3.7 is not the
+  model it was; one that fixes `sigmabias = 0` is unaffected. The old prior
+  held 2% of its mass above 0.5. In simulated data sets of 1,000 trials with a
+  true `sigmabias` of 0.6 it returned 0.44 where the design informs it, with
+  `ndt` 8 ms too low, and 0.13 where it does not, with `ndt` 32 ms too low and
+  intervals that missed. The new one has the same mass below 0.05 (17%) and
+  16% above 0.5: a true 0 is estimated where it was (0.12 against 0.11) and
+  the bias at 0.6 is halved. With 4,000 trials the two agree. The recovery
+  study behind it is in `benchmarks/ddm7/`.
+
+## Performance
+
+* **`cogmod_ddm()` with `sigmandt` or `sigmabias` estimated costs about 10 to
+  17 times less per gradient, which brings the full 7-parameter model within
+  reach.** These two between-trial ranges have no closed form. Until now Stan's
+  7-parameter `wiener_lpdf()` integrated them out adaptively, once for the
+  density and once for each partial derivative. The Stan likelihood now averages
+  the package's own density over quadrature points, as `dcogmod_ddm()` and
+  `log_lik()` already did, and autodiff takes every derivative through that one
+  average. Each trial gets as many points as it needs: 7 or 13 for `sigmandt`,
+  5 or 11 for `sigmabias`, and from 35 to 165 for both. Relative to the model
+  with `sigmadrift` alone (DDM-5), a gradient costs about 5 to 7 times as much with
+  `sigmandt` (it was 70), 3 to 4 times with `sigmabias` (it was 60), and 15 to
+  25 times with both (it was 250). On `brms`'s `stanli` backend all three take
+  0.56 to 0.73 times what they take in CmdStan. Models that fix both at 0 cost
+  what they did. `wiener_lpdf()` is no longer used at all, so the likelihood no
+  longer depends on the version of Stan. Details in `benchmarks/ddm_sigmandt/`
+  and `benchmarks/ddm7/`.
+
+## Bug fixes
+
+* **`cogmod_ddm()`'s Stan gradient was wrong with `sigmabias` and `sigmandt`
+  both estimated and `sigmandt` wide.** At a non-decision range of 0.46 s,
+  `wiener_lpdf()` gave partial derivatives for `bias` and `sigmabias` up to 20
+  times too large, and elsewhere they were accurate to about 2e-5. The new
+  gradient is that of the density itself, and matches central differences to
+  2e-7 at every point of the package's gradient check, for every combination
+  of variabilities. The log density of a trial agrees with `dcogmod_ddm()` to
+  1e-5 wherever it is above -12, the start point is at least 5% of the
+  separation away from both boundaries and `sigmandt` is under half a second;
+  beyond that the difference reached 8e-4.
+
+* **`dcogmod_ddm()` lost accuracy as `sigmandt` vanished, and returned a density
+  of zero below about 1e-16 of the decision time.** `log_lik()`, `loo()` and
+  `p_outlier()` for `cogmod_ddm()` go through it. The error on the log density
+  was 7e-5 at a `sigmandt` of 1e-12 s and 0.4 at 1e-16 s; any smaller value
+  gave `-Inf`. It now tends to the density without `sigmandt`, as the Stan
+  likelihood already did. No default prior puts draws that low, so fitted
+  models are unaffected.
+
+## Documentation
+
+* The decision-making article fits a third DDM, with `sigmadrift` and `sigmandt`
+  both estimated. It used to advise against freeing `sigmandt` because it is
+  weakly identified. That holds for `sigmabias`; on the article's data
+  `sigmandt` is well determined, and freeing it corrects the timing of the
+  errors, which the two simpler DDMs make too early. In 40 simulated data sets
+  of 20 participants, its 95% interval contained the true value every time.
+
 # cogmod 0.3.6
 
 ## New features
