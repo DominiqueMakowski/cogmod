@@ -134,3 +134,12 @@ benchmarks/results/nutpie/
 
 # The animation scripts import a shared module, which leaves one of these.
 __pycache__/
+
+# benchmarks/ddm_sigmandt/hpc: the folder prep.R builds for the cluster, and the
+# per-fit files run.sh pulls back. The numbers are in that README.
+benchmarks/ddm_sigmandt/hpc/push/
+benchmarks/ddm_sigmandt/results/
+# Likewise the DDM-7 recovery study (benchmarks/ddm7/hpc).
+benchmarks/ddm7/hpc/push/
+benchmarks/ddm7/results/recovery/
+benchmarks/ddm7/results/default_prior/

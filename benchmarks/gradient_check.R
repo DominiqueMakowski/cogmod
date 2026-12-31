@@ -29,9 +29,9 @@
 #   --pkg       working tree to load (default ".")
 #   --out       output directory (default benchmarks/results/gradient_check)
 #   --families  comma-separated subset (default: all); a family brings its
-#               .GP_VARIANTS programs along (cogmod_ddm also checks the DDM-4
-#               and DDM-5, cogmod_ddm4 and cogmod_ddm5), and a variant can be
-#               named on its own
+#               .GP_VARIANTS programs along (cogmod_ddm also checks the DDM
+#               with none, one or two of its variabilities estimated), and a
+#               variant can be named on its own
 #   --n         simulated trials per family before the tail responses (300)
 #   --delta     step along each unconstrained coordinate (2.5)
 #   --random    random points around the start (5)
@@ -53,20 +53,11 @@ source("benchmarks/gradient_programs.R")
 # the reason. Non-finite gradients are never waived - only the mismatch is.
 # Keyed by program: an entry covers the family's default program, not its
 # .GP_VARIANTS, which have to pass on their own.
-.GP_KNOWN <- c(
-  # Stan's 7-parameter wiener_lpdf(): with both a start-point range and a
-  # non-decision-time range, and the latter pushed wide (st0 = 0.46 s at
-  # ndt = 0.035 s), the partials for `bias` and `sigmabias` come out 20 times
-  # the one-sided slopes of the (smooth) value at Stan's default tolerance. A
-  # Stan Math matter; measured 2026-09-18. The same day the tolerance cogmod
-  # passes to that function went from Stan's 1e-4 to 1e-3
-  # (.DDM_WIENER_PRECISION, model_ddm.R, for 1.7x per gradient with both
-  # ranges open); the other 21 points then agree to 3.5e-5 rather than 2.6e-5,
-  # except `ndt` pushed 2.5 log units above its start, at 1.2e-4 - just over
-  # the gate, so it is the second point this entry now covers, and the reason
-  # the entry cannot go until that constant does.
-  cogmod_ddm = "wiener_lpdf() partials for w and sw are wrong at a wide st0; ndt far above the data at 1.2e-4 under the 1e-3 tolerance"
-)
+# None at present. The last one was the DDM's: Stan's 7-parameter
+# wiener_lpdf(), which cogmod_ddm() stopped calling in 0.3.7
+# (benchmarks/ddm_sigmandt/README.md). An entry reads
+#   cogmod_<name> = "what disagrees, at which point, and why"
+.GP_KNOWN <- character(0)
 
 opt <- gp_args(list(pkg = ".", out = "benchmarks/results/gradient_check",
                     families = "", n = 300L, delta = 2.5, random = 5L,

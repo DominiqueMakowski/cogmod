@@ -19,6 +19,10 @@
 #   nutpie          stanli::sample_nutpie(), diagonal mass matrix
 #   nutpie_lowrank  stanli::sample_nutpie(adaptation = "low_rank"); not in
 #                   the default arms
+#   walnuts         stanli::sample_walnuts(), NUTS with a step size that is
+#                   halved within a trajectory where the energy error passes
+#                   --walnuts_max_error; not in the default arms. Needs stanli
+#                   >= 0.47.0, the first to run its chains in parallel
 #
 # The data: each model simulated from its own RNG without outliers, so it is
 # correctly specified, with every participant's own value of the parameter
@@ -33,7 +37,8 @@
 #
 #   Rscript benchmarks/nutpieR/bench.R --seed 1 [--model lnr|lba|rdm|ddm4|ddm5] [--participants 10]
 #           [--trials 100] [--iter 500] [--chains 4] [--arms cmdstanr:stanli:nutpie]
-#           [--nutpie_warmup same|default|N] [--data_seed 2026] [--tag NAME]
+#           [--nutpie_warmup same|default|N] [--walnuts_max_error 0.5]
+#           [--data_seed 2026] [--tag NAME]
 #           [--out benchmarks/results/nutpie]
 #
 # --arms is split at ":" or ",", since sbatch --export splits at commas.
@@ -56,16 +61,21 @@
 # steps of warmup are counted too: nutpie and stanli's NUTS evaluate the same
 # gradient, so leapfrog steps per effective draw compare their adaptations
 # without a clock. Summaries and ESS are on the sampling draws only.
+#
+# WALNUTS reports no leapfrog steps, divergences or tree depths and keeps no
+# warmup draws, so those columns are NA for it: only its clock, ESS, R-hat and
+# posterior can be compared. Its `stepsize` is the macro step, before halving.
 
 source("benchmarks/gradient_programs.R")  # gp_args(), gp_load()
 
 opt <- gp_args(list(out = "benchmarks/results/nutpie", model = "lnr", seed = 1L, iter = 500L,
                     chains = 4L, participants = 10L, trials = 100L, data_seed = 2026L,
-                    arms = "cmdstanr:stanli:nutpie", nutpie_warmup = "same", tag = ""))
+                    arms = "cmdstanr:stanli:nutpie", nutpie_warmup = "same", walnuts_max_error = 0.5,
+                    tag = ""))
 res_dir <- "benchmarks/nutpieR/results"
 dir.create(opt$out, recursive = TRUE, showWarnings = FALSE)
 dir.create(res_dir, recursive = TRUE, showWarnings = FALSE)
-all_arms <- c("cmdstanr", "stanli", "nutpie", "nutpie_lowrank")
+all_arms <- c("cmdstanr", "stanli", "nutpie", "nutpie_lowrank", "walnuts")
 arms_wanted <- strsplit(opt$arms, "[,:]")[[1]]
 if (!length(arms_wanted) || !all(arms_wanted %in% all_arms)) {
   stop("--arms must be some of ", paste(all_arms, collapse = ", "), call. = FALSE)
@@ -84,6 +94,9 @@ if (any(startsWith(arms_wanted, "nutpie"))) {
   if (!exists("sample_nutpie", asNamespace("stanli")) || !requireNamespace("nutpieR", quietly = TRUE)) {
     stop("the nutpie arms need stanli >= 0.26.0 and nutpieR >= 1.9.0", call. = FALSE)
   }
+}
+if ("walnuts" %in% arms_wanted && utils::packageVersion("stanli") < "0.47.0") {
+  stop("the walnuts arm needs stanli >= 0.47.0 (parallel chains)", call. = FALSE)
 }
 pkg_version <- function(p) tryCatch(as.character(utils::packageVersion(p)), error = function(e) NA_character_)
 versions <- c(brms = pkg_version("brms"), stanli = pkg_version("stanli"),
@@ -245,7 +258,7 @@ if ("cmdstanr" %in% arms_wanted) {
     cmdstanr::write_stan_file(code, dir = opt$out), force_recompile = TRUE, quiet = TRUE))
 }
 build$stanli <- timed(sm <- stanli_model(code = code, data = sdat))
-build$nutpie <- build$nutpie_lowrank <- build$stanli
+build$nutpie <- build$nutpie_lowrank <- build$walnuts <- build$stanli
 init_u <- do.call(rbind, lapply(init_list, unconstrain, model = sm))
 
 # ---- Arms --------------------------------------------------------------------
@@ -258,6 +271,7 @@ nutpie_arm <- function(adaptation) function() {
     sm, chains = opt$chains, seed = opt$seed, warmup = nutpie_warmup, samples = n,
     adaptation = adaptation, save_warmup = TRUE, init = init_list, cores = opt$chains)))
 }
+walnuts_step <- NULL  # as_stanfit() drops the step sizes: kept from the fit
 arms <- list(
   cmdstanr = function() {
     fc <- cmod$sample(data = sdat, chains = opt$chains, parallel_chains = opt$chains,
@@ -270,7 +284,14 @@ arms <- list(
     sm, chains = opt$chains, seed = opt$seed, warmup = n, samples = n, init = init_u,
     save_warmup = TRUE, parallel_chains = opt$chains, refresh = 0))),
   nutpie = nutpie_arm("diag"),
-  nutpie_lowrank = nutpie_arm("low_rank"))[arms_wanted]
+  nutpie_lowrank = nutpie_arm("low_rank"),
+  walnuts = function() {
+    w <- sample_walnuts(sm, chains = opt$chains, seed = opt$seed, warmup = n, samples = n,
+                        max_error = opt$walnuts_max_error, init = init_u,
+                        parallel_chains = opt$chains, refresh = 0)
+    walnuts_step <<- w$step_size
+    as_brmsfit(as_stanfit(w))
+  })[arms_wanted]
 # The order rotates with the seed, so over any k consecutive seeds every arm
 # runs once in each position.
 k <- length(arms)
@@ -287,9 +308,12 @@ for (a in arm_order) {
   # nutpie times warmup and sampling together: its warmup column is NA and
   # its sampling column the whole run, the same for every chain.
   el <- rstan::get_elapsed_time(fit$fit)
-  np <- brms::nuts_params(fit, inc_warmup = TRUE)
-  n_warm <- fit$fit@sim$warmup2[1]
+  # walnuts times the run as one too, and has no sampler statistics.
+  walnuts <- a == "walnuts"
+  np <- if (!walnuts) brms::nuts_params(fit, inc_warmup = TRUE)
+  n_warm <- if (walnuts) n else fit$fit@sim$warmup2[1]
   per <- function(p, phase, fun = sum) {
+    if (walnuts) return(rep(NA_real_, nrow(el)))
     x <- np[np$Parameter == p & (np$Iteration > n_warm) == (phase == "sampling"), ]
     as.numeric(tapply(x$Value, x$Chain, fun))
   }
@@ -299,7 +323,7 @@ for (a in arm_order) {
     sample_s = el[, "sample"], leapfrog_warmup = per("n_leapfrog__", "warmup"),
     leapfrog = per("n_leapfrog__", "sampling"), divergent = per("divergent__", "sampling"),
     treedepth_max = per("treedepth__", "sampling", max),
-    stepsize = per("stepsize__", "sampling", mean), build_s = build[[a]], wall_s = wall)
+    stepsize = if (walnuts) walnuts_step else per("stepsize__", "sampling", mean), build_s = build[[a]], wall_s = wall)
   fits[[a]] <- fit
 }
 chains <- do.call(rbind, chains)
@@ -340,8 +364,8 @@ summ <- do.call(rbind, lapply(split(chains, chains$arm), function(x) {
     model = opt$model, seed = opt$seed, arm = a, position = x$position[1], N = nrow(df),
     n_par = ncol(init_u), chains = opt$chains, warmup_iter = x$warmup_iter[1], sampling_iter = n,
     build_s = x$build_s[1], wall_s = x$wall_s[1], total_s = total_s,
-    # Sampling-phase cost of a leapfrog step; NA for nutpie, which reports no
-    # phase times.
+    # Sampling-phase cost of a leapfrog step; NA for nutpie and walnuts, which
+    # report no phase times.
     ms_per_leapfrog = 1000 * sum(x$sample_s) / sum(x$leapfrog) * ifelse(anyNA(x$warmup_s), NA, 1),
     leapfrog_warmup = sum(x$leapfrog_warmup), leapfrog = sum(x$leapfrog),
     ess_bulk_min = ess, ess_tail_min = min(pop$ess_tail), ess_bulk_median = stats::median(pop$ess_bulk),

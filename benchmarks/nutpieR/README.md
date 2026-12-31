@@ -105,6 +105,12 @@ without a straggler chain (section "Stragglers"); against stanli, all 18.
   every LBA seed: 315 divergences, against 28 for the diagonal. This was
   run with 500 warmup draws; nuts-rs's own default for low rank is 800.
 
+- **WALNUTS (`stanli::sample_walnuts()`) is not worth using here yet**
+  (section "WALNUTS", a local pilot of 2026-12-30). At its default
+  `max_error` of 0.5 it gives 0.2-0.4x the ESS per second of stanli's NUTS,
+  with R-hat up to 1.42. At 2 it is about level (0.7-1.5x), so still behind
+  nutpie, with fewer effective draws and no divergences reported.
+
 ## Results
 
 `summarise.R` on the 90 tasks (`results/summary.csv`). Medians [min, max]
@@ -264,6 +270,79 @@ Not tested: nuts-rs's own warmup for low rank, 800 draws, where this run
 used 500. Low rank estimates a covariance from the warmup draws, so it
 may need more of them than the diagonal does.
 
+### WALNUTS
+
+2026-12-30, on the laptop (i9-11950H, Windows, R 4.5.3), stanli 0.47.0.
+WALNUTS ([arXiv:2506.18746](https://arxiv.org/abs/2506.18746)) is NUTS with a
+step size that is halved within a trajectory, wherever the energy error over a
+"macro" step passes `max_error`. stanli's R package has it since 0.30.0 and
+runs its chains in parallel since 0.47.0. The pilot: 3 seeds of the LNR, RDM
+and LBA, stanli's NUTS against WALNUTS, 500 + 500 draws, the same starts.
+Medians [min, max] over seeds, ratios within seed:
+
+| model | sampler | min bulk ESS | wall (s) | ESS/s vs NUTS | max R-hat |
+| --- | --- | --- | --- | --- | --- |
+| LNR | NUTS | 493 [438, 678] | 35.5 | 1 | 1.01 |
+| LNR | WALNUTS, 0.5 (default) | 68 [34, 105] | 12.5 | 0.41 [0.14, 0.64] | 1.09 |
+| LNR | WALNUTS, 2 | 206 [173, 210] | 18.8 | 0.78 [0.48, 0.98] | 1.03 |
+| RDM | NUTS | 430 [424, 551] | 294 | 1 | 1.01 |
+| RDM | WALNUTS, 0.5 (default) | 53 [33, 55] | 86.3 | 0.40 [0.19, 0.43] | 1.09 |
+| RDM | WALNUTS, 2 | 226 [175, 228] | 98.7 | 1.45 [0.86, 1.58] | 1.02 |
+| LBA | NUTS | 606 [519, 634] | 193 | 1 | 1.01 |
+| LBA | WALNUTS, 0.5 (default) | 19 [9, 25] | 35.3 | 0.21 [0.07, 0.24] | 1.42 |
+| LBA | WALNUTS, 2 | 99 [96, 160] | 44.1 | 0.72 [0.62, 1.39] | 1.04 |
+
+Other jobs shared the laptop, and the runs at 2 were made about an hour
+after NUTS's, so the clock is rough, above all for them. The ESS does not
+depend on it. `max_error = 1` falls in between; 0.1 and 0.02 (LNR, seed 1)
+are no better than 0.5 and cost 2.2x and 6x the time. The `boundary` and `ndt`
+intercepts lose most: at the default, 23 effective draws against 1093 and 19
+against 896 on the LBA. At 2, the means agree with NUTS's on the LNR and RDM; on
+the LBA, 4 of 195 differences pass 3 joint MCSEs (0.5 expected by chance), so its
+ESS there may be optimistic.
+
+**The default cuts trajectories short.** A halved macro step must pass a
+reversibility check: the same halving has to be chosen from the other end. If
+it fails, the trajectory stops there and its last doubling is thrown away.
+`walnuts_mechanism/` counts this in a copy of the sampler, on 20 normals in a
+chain correlated at rho. At 0.5, about 3% of macro steps fail, whatever the
+correlation. A correlated target needs longer trajectories, so more of them
+meet a failure:
+
+| rho | `max_error` | trajectories cut | min bulk ESS |
+| --- | --- | --- | --- |
+| 0 | 0.5 | 17% | 3009 |
+| 0.8 | 0.5 | 33% | 311 |
+| 0.95 | 0.5 | 44% | 74 |
+| 0.99 | 0.5 | 50% | 20 |
+| 0.95 | 0.1 | 72% | 11 |
+| 0.95 | 1 | 5% | 175 |
+| 0.95 | 2 | 0% | 203 |
+
+So a low ESS calls for a *larger* `max_error`. The rule and its default are
+walnutpie's, and walnutpie's `main` (5710b033) gives the same rates.
+
+**It is not cogmod's densities.** `walnuts_controls.R` has four small targets
+(smallest bulk ESS of 2000 draws, median [min, max] over 8 seeds; the funnel
+has 20,000 draws and shows P(y < -4) instead, 0.091 in truth):
+
+| target | NUTS | WALNUTS, 0.5 | WALNUTS, 2 |
+| --- | --- | --- | --- |
+| 40 independent normals | 2874 [2249, 3167] | 2648 [2381, 3047] | 3853 [3316, 4435] |
+| 20 normals correlated at 0.95 | 368 [291, 415] | 78 [30, 120] | 228 [149, 255] |
+| non-centred hierarchy | 375 [223, 414] | 51 [7, 182] | 128 [10, 226] |
+| Neal's funnel, P(y < -4) | 0.005 [0.000, 0.020] | 0.087 [0.061, 0.104] | 0.068 [0.057, 0.120] |
+
+WALNUTS does what it was made for: it reaches the funnel's neck, where NUTS
+gets to 0.051 even at `delta = 0.99`, and a `max_error` of 2 keeps most of
+that. But 2 is not a full fix: on the hierarchy one seed of 8 still has an
+R-hat of 1.36. WALNUTS also reports no divergences, tree depths or leapfrog
+steps, so a bad fit shows only in R-hat and ESS.
+
+Worth another look if a later release changes this: rerun
+`walnuts_controls.R` first, where the two correlated targets should come level
+with NUTS at the default.
+
 ### Stragglers
 
 Many tasks shared a node (13 of the LNR's on one), and in some of them a
@@ -327,7 +406,8 @@ seeds where stanli straggled leaves their medians at:
   - `cmdstanr`: brms's program compiled by CmdStan;
   - `stanli`: `sample_model()`;
   - `nutpie`: `sample_nutpie()`, diagonal mass matrix;
-  - `nutpie_lowrank`: `adaptation = "low_rank"`, only when `--arms` asks for it.
+  - `nutpie_lowrank`: `adaptation = "low_rank"`, only when `--arms` asks for it;
+  - `walnuts`: `sample_walnuts()`, only when `--arms` asks for it.
 
   Each arm runs 4 chains in parallel, 500 warmup + 500 sampling draws.
   nutpie gets the same warmup unless `--nutpie_warmup default` (nuts-rs's
@@ -360,6 +440,8 @@ computed. Its wall time is measured like the others'.
 | --- | --- |
 | `bench.R` | simulate, fit every arm, write `results/{fit,chains,pars}_<model>_<seed>[_<tag>].csv` |
 | `summarise.R` | one row per (model, arm) over seeds: median [min, max], ratios paired within seed |
+| `walnuts_controls.R` | WALNUTS against NUTS on four small targets without cogmod code, about a minute |
+| `walnuts_mechanism/` | how often WALNUTS cuts a trajectory short: counters for walnutpie's headers, a C++ driver and the R script that runs it |
 | `hpc/run.sh` | `push`, `install`, `smoke`, `submit`, `queue`, `progress`, `log`, `pull` on Artemis |
 | `hpc/task.slurm` | one seed per array task, in its own scratch copy of the tree |
 | `hpc/install.sh`, `hpc/install.R` | Rust (rustup, into the experiment's directory), stanli 0.26.0 + runtime, nutpieR from source; checks each engine on a toy model |
@@ -398,6 +480,16 @@ that is 20 seeds per model rather than 18, so 40 tasks for 2 models:
 ```bash
 NP_TAG=lowrank NP_MODELS=lba:rdm NP_ARGS="--arms cmdstanr:stanli:nutpie:nutpie_lowrank" benchmarks/nutpieR/hpc/run.sh submit 40
 Rscript benchmarks/nutpieR/summarise.R --tag lowrank --out benchmarks/nutpieR/results/summary_lowrank.csv
+```
+
+The WALNUTS pilot, seeds 1-3 of each model (stanli >= 0.47.0; no nutpieR or
+CmdStan compile needed, and the ratios are then against `stanli`):
+
+```bash
+Rscript benchmarks/nutpieR/bench.R --seed 1 --model lba --arms stanli:walnuts
+Rscript benchmarks/nutpieR/bench.R --seed 1 --model lba --arms walnuts --walnuts_max_error 2 --tag me2
+Rscript benchmarks/nutpieR/summarise.R --dir benchmarks/nutpieR/results
+Rscript benchmarks/nutpieR/walnuts_controls.R
 ```
 
 Low rank is not pursued further. Not run yet: diagonal nutpie at nuts-rs's

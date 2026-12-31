@@ -45,7 +45,7 @@ mmm <- function(x, d = 2) {
   if (length(x) == 1) return(formatC(x, format = "f", digits = d))
   sprintf(paste0("%.", d, "f [%.", d, "f, %.", d, "f]"), stats::median(x), min(x), max(x))
 }
-arm_levels <- c("cmdstanr", "stanli", "nutpie", "nutpie_lowrank")
+arm_levels <- c("cmdstanr", "stanli", "nutpie", "nutpie_lowrank", "walnuts")
 cells <- unique(fit[c("model", "arm")])
 cells <- cells[order(cells$model, match(cells$arm, arm_levels)), ]
 tab <- do.call(rbind, lapply(seq_len(nrow(cells)), function(i) {
@@ -116,8 +116,8 @@ for (m in sort(unique(fit$model))) {
   # nutpie against stanli in the same seed: the same gradient, so only the
   # sampler differs (all seeds: stragglers hit CmdStan's processes). Wall
   # time per step of the longest chain (warmup and sampling, fixed costs
-  # included) says whether nutpie's steps cost more.
-  for (a in intersect(c("nutpie", "nutpie_lowrank"), unique(fm$arm))) {
+  # included) says whether nutpie's steps cost more. walnuts reports no steps.
+  for (a in intersect(c("nutpie", "nutpie_lowrank", "walnuts"), unique(fm$arm))) {
     w <- merge(fm[fm$arm == "stanli", ], fm[fm$arm == a, ], by = "seed")
     if (!nrow(w)) next
     cat(sprintf("%s / stanli within seed (%d seeds): wall %s | ESS/s %s | leapfrog per ESS %s | min bulk ESS %s\n",
@@ -130,13 +130,15 @@ for (m in sort(unique(fit$model))) {
     cat("Wall ms per step of the longest chain, seeds without stragglers:",
         paste(names(s), s, collapse = " | "), "\n")
   }
-  # Posterior agreement with cmdstanr, every parameter in every seed:
+  # Posterior agreement with cmdstanr (with stanli's NUTS where cmdstanr was
+  # not run), every parameter in every seed:
   # z = mean difference / joint MCSE should be N(0, 1). sd(z) above 1 means
   # the MCSEs are too small (ESS optimistic); a parameter whose z keeps one
   # sign across seeds (mean z x sqrt(seeds) far from 0) would be a bias.
   pm <- pars[pars$model == m, ]
-  for (a in setdiff(unique(pm$arm), "cmdstanr")) {
-    w <- merge(pm[pm$arm == "cmdstanr", ], pm[pm$arm == a, ], by = c("seed", "variable"))
+  ref <- if ("cmdstanr" %in% pm$arm) "cmdstanr" else "stanli"
+  for (a in setdiff(unique(pm$arm), ref)) {
+    w <- merge(pm[pm$arm == ref, ], pm[pm$arm == a, ], by = c("seed", "variable"))
     if (!nrow(w)) next
     w$z <- (w$mean.y - w$mean.x) / sqrt(w$mcse_mean.x^2 + w$mcse_mean.y^2)
     v <- aggregate(cbind(z, sd.x, sd.y) ~ variable, w, mean)
